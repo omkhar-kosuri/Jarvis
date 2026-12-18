@@ -27,6 +27,10 @@ Replies are streamed: Jarvis starts speaking as soon as the first sentence is re
 on the local model) while the rest is still being written, and speaks at most three sentences;
 the full reply is in the dashboard.
 
+The Conversation panel (bottom right) is the running transcript: your messages and Jarvis's replies
+in full (replies fill in as they stream), with tool use and memory changes as one-line notes. It
+scrolls; it follows new messages unless you have scrolled up to read. The Activity tab has the raw log.
+
 The ring of bars around the reactor core is a live waveform: it follows the microphone while Jarvis
 listens (relative to your room's background noise) and Jarvis's own voice while it speaks. Speech is
 rendered by Windows SAPI into memory and played with sounddevice, which is what makes the real

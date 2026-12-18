@@ -176,7 +176,7 @@ class WebHUD:
         from tools import MEMORY
 
         n = len(MEMORY)
-        out.append({"name": "MEMORY", "role": f"{n} fact{'s' if n != 1 else ''} about you" if n else "Nothing saved yet",
+        out.append({"name": "MEMORY", "role": f"{n} saved fact{'s' if n != 1 else ''}" if n else "Nothing saved yet",
                     "status": "SAVED" if n else "EMPTY", "detail": "json"})
         out.append({"name": "SAFETY", "role": "Asks before shell",
                     "status": "NEEDS YOU" if self.pending else "ARMED", "detail": "gate"})
