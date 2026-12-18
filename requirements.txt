@@ -1,0 +1,8 @@
+anthropic>=0.40
+python-dotenv
+psutil
+pyttsx3
+SpeechRecognition
+PyAudio
+pycaw
+comtypes
