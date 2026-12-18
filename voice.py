@@ -24,25 +24,83 @@ def is_yes(heard: str) -> bool:
     return bool(words & YES_WORDS) or any(p in heard.lower() for p in YES_PHRASES)
 
 
-def speakable(text, max_sentences=3, max_chars=320):
-    """What actually gets spoken: no markdown, at most a few sentences. The full text stays on screen."""
-    t = re.sub(r"```.*?```", " ", text, flags=re.S)                 # code blocks
-    t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)                # [link](url) -> link
-    t = re.sub(r"`([^`]*)`", r"\1", t)                              # inline code
-    t = re.sub(r"^\s*(#+|[-*\u2022]|\d+[.)])\s+", "", t, flags=re.M)  # headings, bullets, numbered lists
-    t = re.sub(r"[*_#>|~]+", "", t)                                  # emphasis, quotes, tables
+MORE_ON_SCREEN = "The rest is on screen."
+_FENCE = "```"
+# A sentence ends at . ! or ? followed by whitespace (so "27.3" and "v1.2" stay whole), or at a line break.
+_BOUNDARY = re.compile(r"(?<=[.!?])[\"')\]]?\s+|\n+")
+
+
+def clean_for_speech(t):
+    """Strip markdown from one piece of text so the voice doesn't read symbols aloud."""
+    t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)                  # [link](url) -> link
+    t = re.sub(r"`([^`]*)`", r"\1", t)                                # inline code
+    t = re.sub(r"^\s*(#+|[-*\u2022]|\d+[.)])\s+", "", t)              # heading, bullet, list number
+    t = re.sub(r"[*_#>|~`]+", "", t)                                  # emphasis, quotes, tables
     t = re.sub(r"\s+", " ", t).strip()
-    sentences = [x for x in re.split(r"(?<=[.!?])\s+", t) if x]
-    out = ""
-    for x in sentences[:max_sentences]:
-        if out and len(out) + len(x) + 1 > max_chars:
-            break
-        out = f"{out} {x}".strip()
-    if len(out) > max_chars:
-        out = out[:max_chars].rsplit(" ", 1)[0].rstrip(",;:") + "."
-    if out != t:
-        out += " The rest is on screen."
-    return out
+    return "" if re.fullmatch(r"[\W\d]*", t) else t                   # nothing speakable (e.g. "1.")
+
+
+class SentenceStream:
+    """Turns streamed text into spoken sentences as soon as each one is complete.
+
+    feed() takes text pieces as they arrive; emit(sentence) is called per finished sentence.
+    Code blocks are skipped. At most `max_sentences` (and about `max_chars`) are spoken;
+    if the reply is longer, close() adds "The rest is on screen."
+    """
+
+    def __init__(self, emit, max_sentences=3, max_chars=320):
+        self.emit = emit
+        self.max_sentences = max_sentences
+        self.max_chars = max_chars
+        self.buf = ""
+        self.spoken = []
+        self.truncated = False
+
+    def feed(self, piece):
+        if not piece:
+            return
+        self.buf += piece
+        # Drop complete code blocks; don't look past the start of an unfinished one.
+        self.buf = re.sub(r"```.*?```", "\n", self.buf, flags=re.S)
+        fence = self.buf.find(_FENCE)
+        scan = self.buf if fence < 0 else self.buf[:fence]
+        last = 0
+        for m in _BOUNDARY.finditer(scan):
+            self._sentence(scan[last:m.start()] + scan[m.start():m.end()].strip())
+            last = m.end()
+        self.buf = self.buf[last:]
+
+    def close(self):
+        rest = self.buf.split(_FENCE)[0]  # an unclosed code block is never spoken
+        self.buf = ""
+        self._sentence(rest)
+        if self.truncated:
+            self.emit(MORE_ON_SCREEN)
+
+    def _sentence(self, raw):
+        s = clean_for_speech(raw)
+        if not s:
+            return
+        if self.truncated:
+            return
+        used = sum(len(x) + 1 for x in self.spoken)
+        if len(self.spoken) >= self.max_sentences or (self.spoken and used + len(s) > self.max_chars):
+            self.truncated = True
+            return
+        if len(s) > self.max_chars:
+            s = s[: self.max_chars].rsplit(" ", 1)[0].rstrip(",;:") + "."
+            self.truncated = True
+        self.spoken.append(s)
+        self.emit(s)
+
+
+def speakable(text, max_sentences=3, max_chars=320):
+    """The whole reply as it would be spoken (same rules as the streaming path)."""
+    out = []
+    st = SentenceStream(out.append, max_sentences, max_chars)
+    st.feed(text)
+    st.close()
+    return " ".join(out)
 
 
 class Speaker:
@@ -92,7 +150,8 @@ class Speaker:
             except Exception as e:
                 print("TTS error:", e)
             finally:
-                time.sleep(0.3)  # let the room settle so we don't hear ourselves
+                if self.q.empty():
+                    time.sleep(0.3)  # let the room settle so we don't hear ourselves (not between sentences)
                 self.last_end = time.time()
                 with self._lock:
                     self._pending -= 1

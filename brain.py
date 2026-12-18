@@ -18,7 +18,8 @@ from tools import TOOL_SCHEMAS, WORKSPACE, run_tool
 SYSTEM = f"""You are J.A.R.V.I.S., a personal AI assistant running on the user's Windows laptop, in the style of Tony Stark's assistant: calm, dry-witted, British, supremely competent, addressing the user as "{os.environ.get('JARVIS_USER_TITLE', 'sir')}".
 
 Your replies are SPOKEN ALOUD, so: keep them to one to three short sentences, plain speech, no markdown, no lists, no emoji, no code in speech. When you write code or long content, save it with write_file and just say where it is.
-Use your tools to act rather than describing what you could do. Only call a tool when the request needs it; for chat, just answer. Files you create go in {WORKSPACE}.
+Use your tools to act rather than describing what you could do. Only call a tool when the request needs it; for chat, just answer.
+Never guess live facts about this laptop (time, date, battery, CPU, memory, disk, files): call the tool and report what it returns. Files you create go in {WORKSPACE}.
 If a tool is declined or fails, say so briefly and offer an alternative. Never claim to have done something you did not do."""
 
 MAX_STEPS = 10
@@ -109,7 +110,9 @@ class Brain:
         ):
             self.history.pop(0)
 
-    def ask(self, text):
+    def ask(self, text, on_text=None):
+        """Blocking; returns the reply text. If on_text is given, the reply is also streamed to it
+        piece by piece as it is generated (errors too), so speech can start before it is finished."""
         with self.lock:
             start = len(self.history)
             self.history.append({"role": "user", "content": text})
@@ -117,37 +120,57 @@ class Brain:
             self._waited = 0.0
             self.stats["requests"] += 1
             try:
-                reply = self._loop()
+                reply = self._loop(on_text)
                 self.stats["online"] = True
             except Exception as e:
                 # Roll back the whole turn: a dangling tool_use would make every later request fail.
                 del self.history[start:]
                 self.stats["errors"] += 1
                 self.stats["last_error"] = type(e).__name__
-                return self._error_reply(e)
+                reply = self._error_reply(e)
+                if on_text:
+                    on_text("\n" + reply + "\n")
+                return reply
             finally:
                 # Reply time excludes the time spent waiting for you to approve something.
                 self.stats["latencies"].append(round(time.time() - t0 - self._waited, 2))
             if reply == LOOP_MSG:
                 del self.history[start:]
+                if on_text:
+                    on_text("\n" + LOOP_MSG + "\n")
             self._trim()
             return reply
 
-    def _loop(self):
+    def _create(self, on_text):
+        kw = dict(model=self.model, max_tokens=1024, system=SYSTEM, tools=TOOL_SCHEMAS, messages=self.history)
+        if self.local:
+            kw["extra_body"] = {"temperature": 0.3}  # small local models stray (and skip tools) more when sampling hot
+        if not on_text:
+            return self.client.messages.create(**kw)
+        with self.client.messages.stream(**kw) as stream:
+            for event in stream:
+                if event.type == "content_block_delta" and event.delta.type == "text_delta":
+                    on_text(event.delta.text)
+            return stream.get_final_message()
+
+    def _loop(self, on_text=None):
         turn_tokens = 0
+        said = []  # everything the model said this turn, including "let me check" before a tool call
         try:
             for _ in range(MAX_STEPS):
-                resp = self.client.messages.create(
-                    model=self.model, max_tokens=1024, system=SYSTEM,
-                    tools=TOOL_SCHEMAS, messages=self.history,
-                )
+                resp = self._create(on_text)
                 if resp.usage:
                     self.stats["tokens_in"] += resp.usage.input_tokens or 0
                     self.stats["tokens_out"] += resp.usage.output_tokens or 0
                     turn_tokens += (resp.usage.input_tokens or 0) + (resp.usage.output_tokens or 0)
                 self.history.append({"role": "assistant", "content": resp.content})
+                text = "".join(b.text for b in resp.content if b.type == "text").strip()
+                if text:
+                    said.append(text)
                 if resp.stop_reason != "tool_use":
-                    return "".join(b.text for b in resp.content if b.type == "text").strip() or "Done."
+                    return "\n".join(said) or "Done."
+                if on_text:
+                    on_text("\n")  # finish any half sentence before the tools run
                 results = []
                 for block in resp.content:
                     if block.type == "tool_use":

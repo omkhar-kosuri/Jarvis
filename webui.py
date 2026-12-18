@@ -97,6 +97,17 @@ class WebHUD:
         self.log_entries.append({"ts": time.time(), "who": who, "text": str(text)})
         self._changed()
 
+    def begin_reply(self):
+        """Start a JARVIS log entry that fills in while the reply streams."""
+        entry = {"ts": time.time(), "who": "JARVIS", "text": "\u2026"}
+        self.log_entries.append(entry)
+        self._changed()
+        return entry
+
+    def update_reply(self, entry, text):
+        entry["text"] = text or "\u2026"
+        self._changed()
+
     def set_state(self, state):
         self.state = state
         self._changed()

@@ -48,7 +48,7 @@ KNOWN_APPS = {
 TOOL_SCHEMAS = [
     {
         "name": "get_system_info",
-        "description": "Current time, date, CPU, RAM, disk and battery status of this laptop.",
+        "description": "Returns the current time, date, CPU, RAM, disk and battery of this laptop. You do not know any of these yourself: ALWAYS call this tool for questions about the time, date, battery, charging, CPU, memory or disk.",
         "input_schema": {"type": "object", "properties": {}},
     },
     {

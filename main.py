@@ -17,7 +17,7 @@ if pick_backend() == "claude" and os.environ.get("ANTHROPIC_API_KEY", "").strip(
     print("JARVIS_BRAIN=claude needs ANTHROPIC_API_KEY in .env (or remove JARVIS_BRAIN to use free local Ollama).")
     sys.exit(1)
 
-from voice import Speaker, speakable  # noqa: E402
+from voice import SentenceStream, Speaker, speakable  # noqa: E402
 
 APPROVAL_TIMEOUT = 45
 
@@ -96,10 +96,31 @@ def main():
             try:
                 hud.log("YOU", text)
                 hud.set_state("THINKING")
-                reply = brain.ask(text)
-                hud.log("JARVIS", reply)
+                live = hud.begin_reply() if hasattr(hud, "begin_reply") else None
+                streamed = []
+
+                def speak(sentence):  # called as soon as each sentence is complete
+                    if not confirmer.pending:
+                        hud.set_state("SPEAKING")
+                    speaker.say(sentence)
+
+                sentences = SentenceStream(speak)
+
+                def on_text(piece):
+                    streamed.append(piece)
+                    sentences.feed(piece)
+                    if live is not None:
+                        hud.update_reply(live, "".join(streamed).strip())
+
+                reply = brain.ask(text, on_text=on_text)
+                sentences.close()
+                if not sentences.spoken:
+                    speak(speakable(reply) or "Done.")
+                if live is not None:
+                    hud.update_reply(live, reply)
+                else:
+                    hud.log("JARVIS", reply)
                 hud.set_state("SPEAKING")
-                speaker.say(speakable(reply))
             finally:
                 busy.release()  # ready for the next request while still talking
             speaker.wait()  # say() only queues; keep SPEAKING on screen until it finishes
