@@ -1,20 +1,25 @@
-"""J.A.R.V.I.S. - run with:  python main.py   (add --no-voice for typing only)"""
+"""J.A.R.V.I.S. - run with:  python main.py
+Options: --no-voice (typing only), --classic (old tkinter HUD instead of the dashboard),
+         --no-window (don't open the dashboard window; prints its private URL instead)."""
 import datetime
 import os
 import sys
 import threading
+import time
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-if not os.environ.get("ANTHROPIC_API_KEY"):
-    print("Missing ANTHROPIC_API_KEY. Copy .env.example to .env and paste your key.")
+from brain import PLACEHOLDER_KEYS, Brain, pick_backend  # noqa: E402
+
+if pick_backend() == "claude" and os.environ.get("ANTHROPIC_API_KEY", "").strip() in PLACEHOLDER_KEYS:
+    print("JARVIS_BRAIN=claude needs ANTHROPIC_API_KEY in .env (or remove JARVIS_BRAIN to use free local Ollama).")
     sys.exit(1)
 
-from brain import Brain  # noqa: E402
-from hud import HUD  # noqa: E402
-from voice import Speaker  # noqa: E402
+from voice import Speaker, speakable  # noqa: E402
+
+APPROVAL_TIMEOUT = 45
 
 
 class Confirmer:
@@ -24,19 +29,25 @@ class Confirmer:
         self.event = threading.Event()
         self.answer = False
         self.pending = False
+        self.since = None  # when the current approval was requested
         self.hud = None
         self.speaker = None
 
     def ask(self, prompt):
         self.answer = False
         self.event.clear()
+        self.since = time.time()
         self.pending = True
         self.hud.log("SYSTEM", f"Approval needed: {prompt}")
-        self.hud.show_confirm(True)
+        self.hud.show_confirm(True, prompt)
         self.speaker.say(f"{prompt}. Shall I proceed?")
-        self.event.wait(timeout=45)
+        answered = self.event.wait(timeout=APPROVAL_TIMEOUT)
         self.pending = False
+        self.since = None
         self.hud.show_confirm(False)
+        result = "APPROVED" if self.answer else ("DENIED" if answered else "TIMED OUT")
+        if hasattr(self.hud, "record_approval"):
+            self.hud.record_approval(prompt, result)
         return self.answer
 
     def resolve(self, yes):
@@ -45,13 +56,33 @@ class Confirmer:
             self.event.set()
 
 
+def make_hud(classic, **callbacks):
+    if not classic:
+        try:
+            from webui import WebHUD
+
+            return WebHUD(**callbacks)
+        except Exception as e:
+            print("Dashboard unavailable, using the classic HUD:", e)
+    from hud import HUD
+
+    return HUD(**callbacks)
+
+
 def main():
     use_voice = "--no-voice" not in sys.argv
     confirmer = Confirmer()
-    brain = Brain(confirmer.ask)
+    busy = threading.Lock()
+    hud = None
+    listener = None
+
+    def on_tool(name, args, out):
+        if hasattr(hud, "tool_used"):
+            hud.tool_used(name, args, out)
+
+    brain = Brain(confirmer.ask, on_tool=on_tool)
     speaker = Speaker()
     confirmer.speaker = speaker
-    busy = threading.Lock()
 
     def handle(text):
         if confirmer.pending:  # typed or spoken yes/no while waiting for approval
@@ -68,9 +99,11 @@ def main():
                 reply = brain.ask(text)
                 hud.log("JARVIS", reply)
                 hud.set_state("SPEAKING")
-                speaker.say(reply)
+                speaker.say(speakable(reply))
             finally:
-                busy.release()
+                busy.release()  # ready for the next request while still talking
+            speaker.wait()  # say() only queues; keep SPEAKING on screen until it finishes
+            if not busy.locked() and not confirmer.pending:
                 hud.set_state("STANDBY")
 
         threading.Thread(target=work, daemon=True).start()
@@ -79,10 +112,9 @@ def main():
         if listener:
             (listener.enabled.set if on else listener.enabled.clear)()
 
-    hud = HUD(on_text=handle, on_confirm_click=confirmer.resolve, on_mic_toggle=set_mic)
+    hud = make_hud("--classic" in sys.argv, on_text=handle, on_confirm_click=confirmer.resolve, on_mic_toggle=set_mic)
     confirmer.hud = hud
 
-    listener = None
     if use_voice:
         try:
             from voice import Listener
@@ -91,19 +123,41 @@ def main():
                 if not busy.locked() and not confirmer.pending:
                     hud.set_state(s)
 
+            def voice_answer(yes, heard):
+                hud.log("YOU", f"(spoken) {heard}")
+                confirmer.resolve(yes)
+
             listener = Listener(
-                speaker, handle, on_state, lambda: confirmer.pending, confirmer.resolve
+                speaker, handle, on_state, lambda: confirmer.since if confirmer.pending else None, voice_answer
             )
             listener.start()
         except Exception as e:
             hud.log("SYSTEM", f"Voice input unavailable ({e}). Typing still works.")
 
+    if hasattr(hud, "attach"):
+        hud.attach(brain=brain, speaker=speaker, listener=listener, voice_enabled=use_voice)
+
     hour = datetime.datetime.now().hour
     greet = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
     msg = f"{greet}, sir. All systems are online." + (" Say my name when you need me." if listener else "")
+    hud.log("SYSTEM", f"Brain: {brain.label}")
     hud.log("JARVIS", msg)
     speaker.say(msg)
-    hud.run()
+
+    def warm():
+        err = brain.warm_up()
+        if err:
+            hud.log("SYSTEM", err)
+        else:
+            hud.log("SYSTEM", f"{brain.model} loaded and ready.")
+            brain.keep_warm()
+
+    threading.Thread(target=warm, daemon=True).start()
+    if "--no-window" in sys.argv and hasattr(hud, "url"):
+        print("Dashboard (keep this link private):", hud.url, flush=True)
+        hud.run(open_window=False)
+    else:
+        hud.run()
 
 
 if __name__ == "__main__":

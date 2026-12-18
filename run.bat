@@ -1,18 +1,36 @@
 @echo off
+setlocal
 cd /d "%~dp0"
-if not exist .venv (
-  echo First run: setting up...
-  python -m venv .venv || (echo Python 3.10+ is required. Install from python.org & pause & exit /b 1)
-  call .venv\Scripts\activate
-  python -m pip install --upgrade pip
-  pip install -r requirements.txt
-) else (
-  call .venv\Scripts\activate
+
+rem ---- 1. Python environment (re-runs until an install fully succeeds) ----
+if not exist .venv\Scripts\python.exe (
+  echo First run: creating the Python environment...
+  python -m venv .venv || (echo Python 3.10+ is required. Install it from python.org and tick "Add to PATH". & pause & exit /b 1)
 )
-if not exist .env (
-  copy .env.example .env >nul
-  echo Edit .env and paste your ANTHROPIC_API_KEY, then run this again.
-  notepad .env
-  exit /b
+if not exist .venv\.installed (
+  echo Installing requirements...
+  .venv\Scripts\python.exe -m pip install --upgrade pip >nul
+  .venv\Scripts\python.exe -m pip install -r requirements.txt || (echo. & echo Installing requirements failed - see the error above. & pause & exit /b 1)
+  echo ok> .venv\.installed
 )
-python main.py %*
+
+rem ---- 2. Settings (optional: the free local brain needs no key) ----
+if not exist .env copy .env.example .env >nul
+
+rem ---- 3. Free local brain: make sure Ollama and the default model are there ----
+findstr /r /c:"^ *JARVIS_BRAIN *= *claude" .env >nul && goto run
+where ollama >nul 2>&1 || (
+  echo.
+  echo Ollama ^(the free local AI^) is not installed. Install it with:
+  echo     winget install Ollama.Ollama
+  echo then open a new terminal and run this again. Or set JARVIS_BRAIN=claude in .env to use the Claude API.
+  pause & exit /b 1
+)
+findstr /r /c:"^ *JARVIS_MODEL" .env >nul && goto run
+ollama list | findstr /i /c:"qwen2.5:3b" >nul || (
+  echo Downloading the default local model qwen2.5:3b ^(about 2 GB, one time only^)...
+  ollama pull qwen2.5:3b || (echo Model download failed. & pause & exit /b 1)
+)
+
+:run
+.venv\Scripts\python.exe main.py %*

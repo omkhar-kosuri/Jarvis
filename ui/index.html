@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>J.A.R.V.I.S.</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='31' fill='%23050c11'/%3E%3Ccircle cx='32' cy='32' r='25' fill='none' stroke='%2338d9f5' stroke-width='5' stroke-dasharray='13 6'/%3E%3Ccircle cx='32' cy='32' r='14' fill='none' stroke='%239befff' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23e8fbff'/%3E%3C/svg%3E">
+<style>
+:root{
+  --accent:#38d9f5; --accent2:#9befff; --deep:#0e3b47;
+  --bg:#050c11; --panel:#07131a; --panel2:#0a1922;
+  --text:#d3e6ec; --muted:#72909b; --dim:#3f5964;
+  --warn:#ffb347; --bad:#ff5f5f; --good:#3dffa8;
+  --state:var(--accent);
+  --line:color-mix(in srgb,var(--accent) 30%,transparent);
+  --faint:color-mix(in srgb,var(--accent) 13%,transparent);
+  --grid:color-mix(in srgb,var(--accent) 5%,transparent);
+  --sans:"Bahnschrift","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas",ui-monospace,monospace;
+}
+body.p-blue{--accent:#4f8dff;--accent2:#b0cbff;--deep:#132a52}
+body.p-ember{--accent:#ff8b3d;--accent2:#ffc896;--deep:#4a240d}
+body.p-ice{--accent:#c4e8ff;--accent2:#ffffff;--deep:#23384a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;color:var(--text);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#canvas{position:relative;width:1600px;height:980px;flex:none;transform-origin:center;
+  background:
+    radial-gradient(ellipse 46% 40% at 50% 44%,color-mix(in srgb,var(--accent) 10%,transparent),transparent 70%),
+    linear-gradient(var(--grid) 1px,transparent 1px) 0 0/40px 40px,
+    linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/40px 40px,var(--bg)}
+#canvas::before{content:"";position:absolute;inset:8px;border:1px solid var(--faint);pointer-events:none}
+.corner{position:absolute;width:26px;height:26px;border-color:var(--line);border-style:solid;border-width:0;pointer-events:none}
+.corner.tl{left:18px;top:18px;border-left-width:2px;border-top-width:2px}
+.corner.tr{right:18px;top:18px;border-right-width:2px;border-top-width:2px}
+.corner.bl{left:18px;bottom:18px;border-left-width:2px;border-bottom-width:2px}
+.corner.br{right:18px;bottom:18px;border-right-width:2px;border-bottom-width:2px}
+
+/* ---------- header ---------- */
+header{position:absolute;left:9px;right:9px;top:9px;height:64px;display:flex;align-items:stretch;border-bottom:1px solid var(--faint);background:linear-gradient(180deg,color-mix(in srgb,var(--panel2) 80%,transparent),transparent)}
+.brand{padding:13px 0 0 34px;width:220px}
+.brand b{font:700 16px var(--mono);letter-spacing:3px}
+.brand small{display:block;font:11px var(--mono);color:var(--muted);margin-top:4px}
+nav{display:flex;margin-left:14px}
+nav button{background:none;border:0;padding:0 20px;display:flex;align-items:center;gap:9px;font:600 12.5px var(--mono);letter-spacing:2.4px;color:var(--muted);position:relative}
+nav button svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.6}
+nav button:hover{color:var(--text)}
+nav button.on{color:var(--text);background:color-mix(in srgb,var(--accent) 7%,transparent)}
+nav button.on::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:2px;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+nav .count{color:var(--warn)}
+.palette{margin-left:auto;display:flex;align-items:center;gap:4px;padding-right:22px}
+.palette span{font:11px var(--mono);letter-spacing:2px;color:var(--muted);margin-right:10px}
+.palette button{border:0;background:color-mix(in srgb,var(--panel2) 90%,transparent);padding:7px 11px;font:600 11px var(--mono);letter-spacing:1.5px;color:var(--muted);display:flex;align-items:center;gap:7px}
+.palette button i{width:8px;height:8px;display:block}
+.palette button.on{background:var(--accent);color:#031015}
+.palette button.on i{outline:1px solid #031015}
+.clock{width:190px;text-align:right;padding:12px 34px 0 0;border-left:1px solid var(--faint)}
+.clock b{font:600 21px var(--mono);letter-spacing:1px}
+.clock small{display:block;font:11px var(--mono);color:var(--muted);letter-spacing:1.5px;margin-top:3px}
+
+/* ---------- panels ---------- */
+.panel{position:absolute;--cut:16px;padding:1px;background:var(--line);
+  clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%,0 calc(100% - var(--cut)))}
+.panel>.in{height:100%;display:flex;flex-direction:column;background:linear-gradient(180deg,var(--panel2),var(--panel) 60%);
+  clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,var(--cut) 100%,0 calc(100% - var(--cut)))}
+.ph{display:flex;align-items:center;justify-content:space-between;padding:0 18px;height:50px;flex:none;border-bottom:1px solid var(--faint)}
+.ph h2{margin:0;font:700 13px var(--mono);letter-spacing:2.6px}
+.badge{font:700 10.5px var(--mono);letter-spacing:1.6px;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 55%,transparent);padding:3px 8px;white-space:nowrap}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 70%,transparent)}
+.badge.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 70%,transparent)}
+.badge.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:6px;vertical-align:1px;animation:blink 1.4s infinite}
+@keyframes blink{50%{opacity:.2}}
+.pb{padding:12px 18px;flex:1;min-height:0;overflow:hidden}
+.lbl{font:10.5px var(--mono);letter-spacing:2px;color:var(--muted);text-transform:uppercase}
+.seg{display:grid;gap:3px;height:8px;margin-top:6px}
+.seg i{background:color-mix(in srgb,var(--accent) 13%,transparent);transition:background .4s,box-shadow .4s}
+.seg i.on{background:var(--accent);box-shadow:0 0 5px color-mix(in srgb,var(--accent) 60%,transparent)}
+.seg i.hot{background:var(--warn);box-shadow:0 0 5px color-mix(in srgb,var(--warn) 60%,transparent)}
+.seg i.mark{background:#8a6b3c}
+.ellip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* system */
+.srow{margin-bottom:8px}
+.srow .top{display:flex;align-items:baseline;gap:9px}
+.srow b{font:700 13.5px var(--mono);letter-spacing:1.5px}
+.srow small{font:10px var(--mono);color:var(--muted);letter-spacing:1px}
+.srow .pct{margin-left:auto;font:700 12.5px var(--mono);color:var(--text)}
+.srow .pct.hot{color:var(--warn)}
+.srow .det{font:11px var(--mono);color:var(--muted);width:118px;text-align:right}
+
+/* tools */
+.next{display:flex;justify-content:space-between;align-items:baseline;margin:2px 0 8px}
+.next .v{font:600 14px var(--mono);color:var(--accent)}
+.trow{display:grid;grid-template-columns:58px 1fr auto;align-items:center;height:24px;padding:0 10px;margin:0 -10px}
+.trow .t{font:13px var(--mono);color:var(--muted)}
+.trow .n{font:300 15px var(--sans);color:var(--text)}
+.trow .g{font:10.5px var(--mono);letter-spacing:1px;color:var(--muted)}
+.trow.ask .g{color:var(--warn)}
+.trow.hl{background:color-mix(in srgb,var(--accent) 11%,transparent)}
+.trow.hl .t{color:var(--accent)}
+.foot{font:300 13px var(--sans);color:var(--muted);margin-top:8px}
+
+/* pulse */
+.big{display:flex;align-items:flex-end;gap:10px}
+.big b{font:400 40px var(--mono);line-height:1;letter-spacing:-1px}
+.big small{font:11px var(--mono);color:var(--muted);letter-spacing:1.5px;margin-bottom:4px}
+.ecg{margin-left:auto;width:200px;height:44px;overflow:hidden}
+.ecg svg{width:400px;height:44px;display:block}
+.metric{margin-top:8px}
+.metric .top{display:flex;justify-content:space-between}
+.metric .v{font:700 12.5px var(--mono);color:var(--accent)}
+.stats3{display:flex;gap:20px;margin-top:12px;font:10.5px var(--mono);letter-spacing:1.4px;color:var(--muted)}
+.stats3 b{color:var(--text);font-weight:400}
+
+/* usage */
+.money{display:flex;align-items:baseline;gap:12px}
+.money b{font:400 40px var(--mono);letter-spacing:-1px}
+.money .delta{font:700 13px var(--mono);color:var(--good)}
+.money .tag{margin-left:auto;font:11px var(--mono);color:var(--muted);letter-spacing:1.5px}
+.spark{width:100%;height:70px;margin:8px 0 6px;display:block}
+.cols3{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--faint);padding-top:10px}
+.cols3 .v{font:500 15px var(--mono);margin-top:5px}
+
+/* subsystems */
+.rrow{display:grid;grid-template-columns:84px 1fr 96px 48px;align-items:center;height:31px}
+.rrow b{font:700 13px var(--mono);letter-spacing:1px}
+.rrow .role{font:300 15px var(--sans);color:color-mix(in srgb,var(--accent2) 70%,var(--muted))}
+.rrow .st{font:700 11px var(--mono);letter-spacing:1px;color:var(--accent)}
+.rrow .st.warn{color:var(--warn)} .rrow .st.bad{color:var(--bad)} .rrow .st.off{color:var(--dim)} .rrow .st.white{color:#fff}
+.rrow .d{font:11px var(--mono);color:var(--muted);text-align:right}
+
+/* activity */
+.arow{display:grid;grid-template-columns:72px 68px 1fr;align-items:center;height:30px}
+.arow .t{font:12px var(--mono);color:var(--muted)}
+.arow .w{font:700 11px var(--mono);letter-spacing:1px}
+.arow .x{font:300 14.5px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w-YOU{color:var(--accent2)} .w-JARVIS{color:var(--accent)} .w-SYSTEM{color:var(--warn)} .w-TOOL{color:var(--muted)}
+.arow.fresh .x{color:var(--warn)}
+
+/* approvals */
+.qrow{display:grid;grid-template-columns:86px 1fr auto;align-items:center;gap:10px;background:color-mix(in srgb,var(--panel2) 70%,#000);padding:10px 14px;margin-bottom:8px;border-left:2px solid var(--warn);animation:glowwarn 1.6s ease-in-out infinite}
+@keyframes glowwarn{50%{box-shadow:0 0 18px color-mix(in srgb,var(--warn) 22%,transparent)}}
+.qrow .k{font:700 12px var(--mono);letter-spacing:1px}
+.qrow .p{font:400 16px var(--sans)}
+.qrow .m{font:11px var(--mono);color:var(--muted);letter-spacing:1px;margin-top:3px}
+.qrow .m .hi{color:var(--bad)} .qrow .m .md{color:var(--warn)}
+.btn{border:0;padding:8px 14px;font:700 12px var(--mono);letter-spacing:1.5px}
+.btn.deny{background:#3a2a2e;color:#e7b4b4} .btn.deny:hover{background:#5a2f35}
+.btn.ok{background:var(--accent);color:#031015;margin-left:8px} .btn.ok:hover{filter:brightness(1.15)}
+.empty{font:300 15px var(--sans);color:var(--muted);padding:14px 2px}
+.empty b{color:var(--text);font-weight:400}
+.cmd{display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--faint);flex:none}
+.cmd input{flex:1;background:color-mix(in srgb,var(--panel) 60%,#000);border:1px solid var(--faint);color:var(--text);font:15px var(--sans);padding:9px 12px;outline:none}
+.cmd input:focus{border-color:var(--accent);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
+.cmd .btn{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+.cmd .btn.mute{background:color-mix(in srgb,var(--bad) 22%,transparent);color:var(--bad)}
+
+/* centre */
+.greet{position:absolute;left:440px;width:720px;top:92px;text-align:center}
+.greet h1{margin:0;font:400 42px var(--sans);letter-spacing:.5px}
+.greet h1 span{color:var(--accent)}
+.greet p{margin:8px 0 0;font:300 17px var(--sans);color:var(--text)}
+.greet p .warn{color:var(--warn);font-weight:400}
+#reactor{position:absolute;left:550px;top:176px;width:500px;height:500px}
+#reactor svg{width:100%;height:100%;overflow:visible}
+.glow{filter:drop-shadow(0 0 5px color-mix(in srgb,var(--state) 75%,transparent))}
+.core-txt{position:absolute;left:0;right:0;top:206px;text-align:center;pointer-events:none}
+.core-txt small{display:block;font:11px var(--mono);letter-spacing:3px;color:var(--muted)}
+.core-txt b{display:block;font:300 34px var(--sans);letter-spacing:2px;color:var(--state);margin:6px 0 6px;text-shadow:0 0 18px color-mix(in srgb,var(--state) 50%,transparent)}
+.core-txt em{font:normal 11px var(--mono);letter-spacing:2.5px;color:var(--text)}
+#wires{position:absolute;inset:0;pointer-events:none}
+#wires path{stroke:var(--line);fill:none;stroke-width:1.2}
+#wires rect{fill:var(--accent)}
+#wires text{fill:var(--muted);font:10.5px var(--mono);letter-spacing:2px}
+footer{position:absolute;left:40px;right:40px;bottom:16px;display:flex;justify-content:space-between;font:10.5px var(--mono);letter-spacing:2px;color:var(--dim)}
+footer span+span{margin-left:22px}
+
+/* list views */
+#view-list{position:absolute;left:44px;right:44px;top:92px;bottom:48px}
+#view-list .pb{overflow:auto}
+table{width:100%;border-collapse:collapse}
+th{font:10.5px var(--mono);letter-spacing:2px;color:var(--muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--faint);position:sticky;top:0;background:var(--panel2)}
+td{padding:9px 10px;border-bottom:1px solid color-mix(in srgb,var(--accent) 6%,transparent);font:300 15px var(--sans);vertical-align:top}
+td.mono{font:12.5px var(--mono);color:var(--muted);white-space:nowrap}
+.res-APPROVED,td.res-APPROVED{color:var(--good)} .res-DENIED,td.res-DENIED{color:var(--bad)} .res-TIMED,td.res-TIMED{color:var(--warn)}
+::-webkit-scrollbar{width:8px} ::-webkit-scrollbar-thumb{background:var(--faint)}
+[hidden]{display:none!important}
+#offline{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 82%,transparent);font:600 14px var(--mono);letter-spacing:3px;color:var(--warn);z-index:9}
+</style>
+</head>
+<body>
+<div id="stage"><div id="canvas">
+  <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+
+  <header>
+    <div class="brand"><b>J.A.R.V.I.S.</b><small id="online-sub">connecting…</small></div>
+    <nav id="nav">
+      <button data-view="overview" class="on"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.5"/></svg>OVERVIEW</button>
+      <button data-view="approvals"><svg viewBox="0 0 16 16"><path d="M8 1.5 13.5 4v4c0 3-2.4 5.3-5.5 6.5C4.9 13.3 2.5 11 2.5 8V4z"/></svg>APPROVALS <span class="count" id="nav-count"></span></button>
+      <button data-view="activity"><svg viewBox="0 0 16 16"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>ACTIVITY</button>
+      <button data-view="tools"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"/><path d="M5 6h6M5 9h6M5 12h3"/></svg>TOOLS</button>
+      <button data-view="system"><svg viewBox="0 0 16 16"><path d="M2 14V9M6 14V5M10 14V7M14 14V2"/></svg>SYSTEM</button>
+    </nav>
+    <div class="palette" id="palette"><span>PALETTE</span>
+      <button data-p="cyan"><i style="background:#38d9f5"></i>CYAN</button>
+      <button data-p="blue"><i style="background:#4f8dff"></i>BLUE</button>
+      <button data-p="ember"><i style="background:#ff8b3d"></i>EMBER</button>
+      <button data-p="ice"><i style="background:#e8f6ff"></i>ICE</button>
+    </div>
+    <div class="clock"><b id="clock">--:--:--</b><small id="date"></small></div>
+  </header>
+
+  <section id="view-overview">
+    <svg id="wires" viewBox="0 0 1600 980">
+      <path d="M424 176 H556 L652 268"/><rect x="648" y="264" width="7" height="7"/><text x="436" y="168">SYSTEM</text>
+      <path d="M424 500 H546 L638 448"/><rect x="634" y="444" width="7" height="7"/><text x="436" y="492">TOOLS</text>
+      <path d="M1176 176 H1044 L948 268"/><rect x="945" y="264" width="7" height="7"/><text x="1102" y="168">USAGE</text>
+      <path d="M1176 500 H1054 L962 448"/><rect x="959" y="444" width="7" height="7"/><text x="1062" y="492">SUBSYSTEMS</text>
+      <path d="M800 676 V704"/><rect x="796" y="672" width="7" height="7"/>
+      <path d="M612 712 L640 690"/><rect x="637" y="686" width="6" height="6"/>
+      <path d="M988 712 L960 690"/><rect x="957" y="686" width="6" height="6"/>
+    </svg>
+
+    <div class="greet">
+      <h1 id="greet">Good evening, <span>sir.</span></h1>
+      <p id="summary">Bringing systems online…</p>
+    </div>
+
+    <div id="reactor">
+      <svg viewBox="-260 -260 520 520">
+        <defs>
+          <radialGradient id="coreGrad">
+            <stop offset="0%" style="stop-color:#03090d"/>
+            <stop offset="62%" style="stop-color:#061922"/>
+            <stop offset="88%" style="stop-color:color-mix(in srgb,var(--state) 35%,#061922)"/>
+            <stop offset="100%" style="stop-color:color-mix(in srgb,var(--state) 70%,transparent)"/>
+          </radialGradient>
+          <path id="ringpath" d="M0,-238 A238,238 0 1 1 -0.01,-238"/>
+        </defs>
+        <g id="g-text"><text style="font:600 10.5px var(--mono);fill:var(--muted);letter-spacing:3px"><textPath href="#ringpath" id="ringtext" textLength="1480" lengthAdjust="spacing">J.A.R.V.I.S.</textPath></text></g>
+        <g id="g-ticks" style="stroke:color-mix(in srgb,var(--accent) 55%,transparent)"></g>
+        <circle r="186" fill="none" style="stroke:var(--faint)" stroke-width="1"/>
+        <g id="g-seg">
+          <circle r="166" fill="none" stroke-width="26" style="stroke:color-mix(in srgb,var(--accent) 38%,#0a1d26)" id="seg-base"/>
+          <g class="glow"><circle r="166" fill="none" stroke-width="26" style="stroke:var(--accent2)" id="seg-hi1"/>
+          <circle r="166" fill="none" stroke-width="26" style="stroke:var(--accent2)" id="seg-hi2"/></g>
+        </g>
+        <circle r="140" fill="none" style="stroke:color-mix(in srgb,var(--accent) 45%,transparent)" stroke-width="1.2"/>
+        <g id="g-dash" class="glow"><circle r="124" fill="none" stroke-width="5" stroke-dasharray="20 13" style="stroke:var(--state)"/></g>
+        <g id="g-inner"><circle r="108" fill="none" stroke-width="1" stroke-dasharray="2 6" style="stroke:color-mix(in srgb,var(--accent) 70%,transparent)"/></g>
+        <g id="g-core"><circle r="96" fill="url(#coreGrad)"/>
+          <circle r="96" fill="none" stroke-width="2" class="glow" style="stroke:color-mix(in srgb,var(--state) 80%,transparent)"/></g>
+      </svg>
+      <div class="core-txt"><small id="core-label">J.A.R.V.I.S.</small><b id="core-state">STANDBY</b><em id="core-sub">—</em></div>
+    </div>
+
+    <div class="panel" style="left:44px;top:92px;width:380px;height:230px"><div class="in">
+      <div class="ph"><h2>SYSTEM</h2><span class="badge" id="sys-badge">OK</span></div>
+      <div class="pb" id="sys"></div></div></div>
+
+    <div class="panel" style="left:44px;top:338px;width:380px;height:336px"><div class="in">
+      <div class="ph"><h2>TOOLS</h2><span class="badge" id="tools-badge">9 READY</span></div>
+      <div class="pb"><div class="next"><span class="lbl">Last action</span><span class="v" id="last-action">none yet</span></div>
+        <div id="tools"></div><div class="foot ellip" id="tools-foot">&gt; Shell commands and unknown apps always ask first.</div></div></div></div>
+
+    <div class="panel" style="left:44px;top:690px;width:380px;height:242px"><div class="in">
+      <div class="ph"><h2>BRAIN PULSE</h2><span class="badge warn" id="pulse-badge">LOCAL</span></div>
+      <div class="pb">
+        <div class="big"><b id="req">0</b><small>REQUESTS</small>
+          <div class="ecg"><svg viewBox="0 0 400 44" id="ecg"><path id="ecg-path" fill="none" stroke-width="1.6" style="stroke:var(--accent)" d=""/></svg></div></div>
+        <div class="metric"><div class="top"><span class="lbl">Context window</span><span class="v" id="ctx-v">0%</span></div><div class="seg" id="ctx-seg"></div></div>
+        <div class="metric"><div class="top"><span class="lbl">Reply time</span><span class="v" id="lat-v">—</span></div><div class="seg" id="lat-seg"></div></div>
+        <div class="metric"><div class="top"><span class="lbl">Success rate</span><span class="v" id="ok-v">—</span></div><div class="seg" id="ok-seg"></div></div>
+        <div class="stats3"><span>TOOL CALLS <b id="tc">0</b></span><span>ERRORS <b id="errs">0</b></span><span>UPTIME <b id="up">0m</b></span></div>
+      </div></div></div>
+
+    <div class="panel" style="left:1176px;top:92px;width:380px;height:248px"><div class="in">
+      <div class="ph"><h2 id="usage-title">USAGE TODAY</h2><span class="badge" id="usage-badge">FREE · LOCAL</span></div>
+      <div class="pb">
+        <div class="money"><b id="money">$0.00</b><span class="delta" id="money-delta">free · local</span><span class="tag">TODAY</span></div>
+        <svg class="spark" viewBox="0 0 340 70" preserveAspectRatio="none">
+          <defs><linearGradient id="sparkfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb,var(--accent) 35%,transparent)"/><stop offset="1" style="stop-color:transparent"/></linearGradient></defs>
+          <path id="spark-area" fill="url(#sparkfill)"/><path id="spark-line" fill="none" stroke-width="1.6" style="stroke:var(--accent)"/></svg>
+        <div class="cols3"><div><div class="lbl">Tokens in</div><div class="v" id="tin">0</div></div>
+          <div><div class="lbl">Tokens out</div><div class="v" id="tout">0</div></div>
+          <div><div class="lbl">Avg / reply</div><div class="v" id="tavg">—</div></div></div>
+      </div></div></div>
+
+    <div class="panel" style="left:1176px;top:356px;width:380px;height:298px"><div class="in">
+      <div class="ph"><h2>SUBSYSTEMS</h2><span class="badge" id="sub-badge">— ONLINE</span></div>
+      <div class="pb" id="subs"></div></div></div>
+
+    <div class="panel" style="left:1176px;top:670px;width:380px;height:262px"><div class="in">
+      <div class="ph"><h2>ACTIVITY</h2><span class="badge live">LIVE</span></div>
+      <div class="pb" id="activity"></div></div></div>
+
+    <div class="panel" style="left:444px;top:704px;width:712px;height:228px"><div class="in">
+      <div class="ph"><h2>WAITING ON YOU</h2><span class="badge" id="q-badge">0 PENDING</span></div>
+      <div class="pb" id="queue"></div>
+      <form class="cmd" id="cmdform"><input id="cmd" autocomplete="off" placeholder="Type a command, or say “Jarvis…”"><button type="button" class="btn" id="mic">MIC ON</button><button class="btn">SEND</button></form>
+    </div></div>
+  </section>
+
+  <section id="view-list" hidden><div class="panel" style="position:absolute;inset:0"><div class="in">
+    <div class="ph"><h2 id="list-title">APPROVALS</h2><span class="badge" id="list-badge"></span></div>
+    <div class="pb" id="list-body"></div></div></div></section>
+
+  <footer><div><span id="foot-view">OVERVIEW</span><span id="foot-up">UPTIME 0M</span></div><div><span id="foot-brain">BRAIN —</span><span>LOCAL NODE 127.0.0.1</span></div></footer>
+</div></div>
+<div id="offline" hidden>JARVIS IS OFFLINE · WAITING FOR CONNECTION</div>
+
+<script>
+"use strict";
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const two = n => String(n).padStart(2, "0");
+const hhmm = ts => { const d = new Date(ts * 1000); return two(d.getHours()) + ":" + two(d.getMinutes()); };
+const hhmmss = ts => { const d = new Date(ts * 1000); return hhmm(ts) + ":" + two(d.getSeconds()); };
+const ago = s => s < 60 ? Math.round(s) + "s" : s < 3600 ? Math.round(s / 60) + "m" : (s / 3600).toFixed(1) + "h";
+const kfmt = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : String(n);
+let S = null, lastMsg = 0, view = "overview";
+
+/* ---------- fit the 1600x980 design to any window ---------- */
+function fit() { const k = Math.min(innerWidth / 1600, innerHeight / 980); $("canvas").style.transform = `scale(${k})`; }
+addEventListener("resize", fit); fit();
+
+/* ---------- palette ---------- */
+function setPalette(p) {
+  document.body.className = p === "cyan" ? "" : "p-" + p;
+  document.querySelectorAll("#palette button").forEach(b => b.classList.toggle("on", b.dataset.p === p));
+  localStorage.setItem("jarvis-palette", p);
+}
+document.querySelectorAll("#palette button").forEach(b => b.onclick = () => setPalette(b.dataset.p));
+setPalette(localStorage.getItem("jarvis-palette") || "cyan");
+
+/* ---------- views ---------- */
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
+  view = b.dataset.view;
+  document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("on", x === b));
+  $("view-overview").hidden = view !== "overview";
+  $("view-list").hidden = view === "overview";
+  $("foot-view").textContent = view.toUpperCase();
+  if (S) render(S, true);
+});
+
+/* ---------- API ---------- */
+function post(path, body) {
+  return fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Jarvis-Token": TOKEN}, body: JSON.stringify(body)});
+}
+$("cmdform").onsubmit = e => { e.preventDefault(); const t = $("cmd").value.trim(); if (t) { post("/api/command", {text: t}); $("cmd").value = ""; } };
+$("mic").onclick = () => S && post("/api/mic", {on: !S.mic_on});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-answer]");
+  if (b) post("/api/confirm", {id: b.dataset.id, yes: b.dataset.answer === "yes"});
+});
+
+/* ---------- clock ---------- */
+function clock() {
+  const d = new Date();
+  $("clock").textContent = `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+  const tz = Intl.DateTimeFormat("en", {timeZoneName: "short"}).formatToParts(d).find(p => p.type === "timeZoneName")?.value || "";
+  $("date").textContent = d.toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", month: "short", year: "numeric"}).toUpperCase().replace(/,/g, "") + " " + tz;
+}
+setInterval(clock, 250); clock();
+
+/* ---------- segmented bars ---------- */
+function seg(el, pct, n = 30, opts = {}) {
+  if (el.children.length !== n) { el.style.gridTemplateColumns = `repeat(${n},1fr)`; el.innerHTML = "<i></i>".repeat(n); }
+  const on = Math.round(Math.max(0, Math.min(100, pct)) / 100 * n), mark = opts.mark != null ? Math.round(opts.mark / 100 * n) - 1 : -1;
+  [...el.children].forEach((c, i) => c.className = i < on ? (opts.hot ? "hot" : "on") : i === mark ? "mark" : "");
+}
+
+/* ---------- render ---------- */
+const cache = {};
+function changed(key, val) { const j = JSON.stringify(val); if (cache[key] === j) return false; cache[key] = j; return true; }
+
+function render(s, force) {
+  if (force) for (const k in cache) delete cache[k];
+  const b = s.brain || {}, sys = s.system || {}, pend = s.pending, now = s.now;
+  const title = s.title || "sir";
+  document.documentElement.style.setProperty("--state", {LISTENING: "var(--good)", THINKING: "var(--warn)", SPEAKING: "#ffffff", CONFIRM: "var(--bad)"}[s.state] || "var(--accent)");
+
+  // header + greeting
+  const subs = s.subsystems || [];
+  const online = subs.filter(x => !["OFF", "OFFLINE", "MUTED"].includes(x.status)).length;
+  $("online-sub").textContent = `${online} of ${subs.length} subsystems online`;
+  $("nav-count").textContent = pend ? "1" : "";
+  const h = new Date().getHours();
+  $("greet").innerHTML = `${h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"}, <span>${esc(title)}.</span>`;
+  const brainTxt = b.online === false ? `Brain offline (${esc(b.model)}).` : b.online ? `Brain online on ${esc(b.model)}.` : `Loading ${esc(b.model || "brain")}…`;
+  $("summary").innerHTML = `${brainTxt} ${b.requests || 0} requests, ${b.tool_calls || 0} tools run, <span class="${pend ? "warn" : ""}">${pend ? 1 : 0} need${pend ? "s" : ""} your OK.</span>`;
+
+  // core
+  $("core-state").textContent = s.state;
+  $("core-sub").textContent = `MIC ${s.mic_on ? (s.voice ? "ON" : "N/A") : "OFF"} · ${pend ? 1 : 0} NEED YOU`;
+  const ring = `J.A.R.V.I.S. // BRAIN ${(b.model || "").toUpperCase()} // ${b.local ? "LOCAL" : "CLOUD"} // SAFETY ${pend ? "WAITING" : "ARMED"} // SANDBOX LOCKED // TOOLS ${s.tools.length} READY // REQUESTS ${b.requests || 0} // `;
+  if (changed("ring", ring)) $("ringtext").textContent = ring;
+  speedTarget = {STANDBY: 1, LISTENING: 1.6, THINKING: 3.6, SPEAKING: 2.2, CONFIRM: 0.7}[s.state] || 1;
+  stateName = s.state;
+
+  // system
+  if (sys.cpu != null && changed("sys", [sys.cpu, sys.ram, sys.disk, sys.battery, sys.plugged])) {
+    const rows = [
+      ["CPU", `${sys.cores} cores`, sys.cpu, sys.ghz ? `${sys.ghz} GHz` : ""],
+      ["RAM", `${sys.ram_total} GB`, sys.ram, `${sys.ram_used} GB used`],
+      ["DISK", "system", sys.disk, `${sys.disk_free} GB free`],
+    ];
+    if (sys.battery != null) rows.push(["POWER", "battery", sys.battery, sys.plugged ? "plugged in" : "on battery"]);
+    $("sys").innerHTML = rows.map((r, i) => `<div class="srow"><div class="top"><b>${r[0]}</b><small>${esc(r[1]).toUpperCase()}</small><span class="pct ${r[0] !== "POWER" && r[2] > 85 ? "hot" : ""}">${Math.round(r[2])}%</span><span class="det">${esc(r[3])}</span></div><div class="seg" id="sseg${i}"></div></div>`).join("");
+    rows.forEach((r, i) => seg($("sseg" + i), r[2], 30, {mark: r[0] === "POWER" ? 20 : 85, hot: r[0] !== "POWER" && r[2] > 85}));
+    const hot = sys.cpu > 85 || sys.ram > 90;
+    $("sys-badge").textContent = hot ? "HOT" : "OK"; $("sys-badge").className = "badge" + (hot ? " warn" : "");
+  }
+
+  // tools
+  if (changed("tools", [s.tools, s.last_tool, Math.floor(now / 15)])) {
+    const lt = s.last_tool;
+    $("last-action").textContent = lt ? `${lt.name} · ${ago(now - lt.ts)} ago` : "none yet";
+    $("tools").innerHTML = s.tools.map(t => `<div class="trow ${lt && lt.name === t.name ? "hl" : ""} ${t.gate.startsWith("ASK") ? "ask" : ""}"><span class="t">${t.last ? hhmm(t.last) : "--:--"}</span><span class="n">${esc(t.label)}${t.uses ? ` <small class="lbl">×${t.uses}</small>` : ""}</span><span class="g">${esc(t.gate)}</span></div>`).join("");
+    $("tools-foot").textContent = lt ? "> " + lt.result : "> Shell commands and unknown apps always ask first.";
+    $("tools-badge").textContent = `${s.tools.length} READY`;
+  }
+
+  // brain pulse
+  const lats = b.latencies || [];
+  const avg = lats.length ? lats.reduce((a, c) => a + c, 0) / lats.length : 0;
+  $("req").textContent = b.requests || 0;
+  $("pulse-badge").textContent = b.local ? "LOCAL" : "CLOUD";
+  const ctx = b.history_max ? b.history / b.history_max * 100 : 0;
+  $("ctx-v").textContent = Math.round(ctx) + "%"; seg($("ctx-seg"), ctx, 30, {mark: 75});
+  $("lat-v").textContent = lats.length ? avg.toFixed(1) + " s" : "—"; seg($("lat-seg"), avg / 10 * 100, 30, {hot: avg > 6});
+  const ok = b.requests ? (b.requests - b.errors) / b.requests * 100 : 100;
+  $("ok-v").textContent = b.requests ? Math.round(ok) + "%" : "—"; seg($("ok-seg"), ok, 30);
+  $("tc").textContent = b.tool_calls || 0; $("errs").textContent = b.errors || 0;
+  const up = ago(now - s.started); $("up").textContent = up; $("foot-up").textContent = "UPTIME " + up.toUpperCase();
+  $("foot-brain").textContent = `BRAIN ${b.local ? "LOCAL" : "CLOUD"} · ${(b.model || "").toUpperCase()}`;
+
+  // usage
+  const tin = b.tokens_in || 0, tout = b.tokens_out || 0;
+  if (b.local) {
+    $("money").textContent = "$0.00"; $("money-delta").textContent = "free · local";
+    $("usage-badge").textContent = "FREE · LOCAL"; $("usage-title").textContent = "USAGE TODAY";
+  } else {
+    $("money").textContent = kfmt(tin + tout); $("money-delta").textContent = "tokens via Claude API";
+    $("usage-badge").textContent = "API"; $("usage-title").textContent = "TOKENS TODAY";
+  }
+  $("tin").textContent = kfmt(tin); $("tout").textContent = kfmt(tout);
+  $("tavg").textContent = b.requests ? kfmt(Math.round((tin + tout) / b.requests)) : "—";
+  if (changed("spark", b.token_series)) {
+    const pts = (b.token_series || []).slice(-24), max = Math.max(1, ...pts), n = Math.max(2, pts.length);
+    const xy = (pts.length ? pts : [0, 0]).map((v, i) => [i / (n - 1) * 340, 64 - v / max * 56]);
+    const line = xy.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join("");
+    $("spark-line").setAttribute("d", line);
+    $("spark-area").setAttribute("d", line + `L${xy[xy.length - 1][0]} 70 L0 70Z`);
+  }
+
+  // subsystems
+  if (changed("subs", subs)) {
+    const cls = st => ({"NEEDS YOU": "warn", OFFLINE: "bad", OFF: "off", MUTED: "warn", LOADING: "warn", STARTING: "warn", SPEAKING: "white", THINKING: "warn"}[st] || "");
+    $("subs").innerHTML = subs.map(x => `<div class="rrow"><b>${esc(x.name)}</b><span class="role ellip">${esc(x.role)}</span><span class="st ${cls(x.status)}">${esc(x.status)}</span><span class="d">${esc(x.detail)}</span></div>`).join("");
+    $("sub-badge").textContent = `${online} / ${subs.length} ONLINE`;
+  }
+
+  // activity (newest first)
+  const log = s.log || [];
+  if (changed("act", [log.length && log[log.length - 1], log.length])) {
+    $("activity").innerHTML = log.slice(-8).reverse().map((e, i) => `<div class="arow ${i === 0 && e.who === "SYSTEM" && /Approval/.test(e.text) ? "fresh" : ""}"><span class="t">${hhmmss(e.ts)}</span><span class="w w-${esc(e.who)}">${esc(e.who)}</span><span class="x" title="${esc(e.text)}">${esc(e.text)}</span></div>`).join("");
+  }
+
+  // approvals queue (+ live countdown)
+  $("q-badge").textContent = `${pend ? 1 : 0} PENDING`; $("q-badge").className = "badge" + (pend ? " warn" : "");
+  // Rebuild the queue only when the request changes, so buttons are never swapped under the cursor.
+  if (changed("queue", pend ? pend.id : ["none", (s.approvals || [])[0], Math.floor(now / 10)])) $("queue").innerHTML = pend ? queueRow(pend, now) : emptyQueue(s, now);
+  tickCountdowns(now);
+  $("mic").textContent = !s.voice ? "NO MIC" : s.mic_on ? "MIC ON" : "MIC OFF";
+  $("mic").className = "btn" + (s.voice && !s.mic_on ? " mute" : "");
+
+  if (view !== "overview") renderList(s, now);
+}
+
+function queueRow(p, now) {
+  const waited = now - p.since, left = Math.max(0, p.timeout - waited);
+  const risk = p.kind === "COMMAND" ? `<span class="hi">HIGH</span>` : `<span class="md">MEDIUM</span>`;
+  const text = p.prompt.replace(/^Run command:\s*/, "").replace(/^Launch\s*/, "Launch ");
+  return `<div class="qrow"><span class="k">${p.kind === "COMMAND" ? "SHELL" : "LAUNCH"}</span>
+    <div><div class="p ellip">${esc(text)}</div><div class="m">${risk} · ${p.kind} · <span class="cd" data-since="${p.since}" data-timeout="${p.timeout}">waited ${ago(waited)} · auto-deny in ${Math.ceil(left)}s</span></div></div>
+    <div><button class="btn deny" data-answer="no" data-id="${esc(p.id)}">DENY</button><button class="btn ok" data-answer="yes" data-id="${esc(p.id)}">APPROVE</button></div></div>
+    <div class="lbl" style="margin-top:4px">You can also say “yes” or “no”, or type it.</div>`;
+}
+function tickCountdowns(now) {
+  document.querySelectorAll(".cd").forEach(el => {
+    const waited = now - +el.dataset.since, left = Math.max(0, +el.dataset.timeout - waited);
+    el.textContent = `waited ${ago(waited)} · auto-deny in ${Math.ceil(left)}s`;
+  });
+}
+function emptyQueue(s, now) {
+  const last = (s.approvals || [])[0];
+  return `<div class="empty"><b>Nothing needs your OK.</b> Shell commands and unknown apps will wait here for you.${last ? `<br><span class="lbl">Last: <span class="res-${last.result.split(" ")[0]}">${esc(last.result)}</span> · ${esc(last.prompt)} · ${ago(now - last.ts)} ago</span>` : ""}</div>`;
+}
+
+function renderList(s, now) {
+  const body = $("list-body");
+  if (view === "approvals") {
+    $("list-title").textContent = "APPROVALS"; $("list-badge").textContent = `${s.pending ? 1 : 0} PENDING`;
+    const key = JSON.stringify([s.pending && s.pending.id, s.approvals]);
+    if (!changed("list-a", key)) return;
+    body.innerHTML = (s.pending ? queueRow(s.pending, now) : "") +
+      `<table><tr><th>TIME</th><th>RESULT</th><th>REQUEST</th></tr>${(s.approvals || []).map(a => `<tr><td class="mono">${hhmmss(a.ts)}</td><td class="mono res-${a.result.split(" ")[0]}">${esc(a.result)}</td><td>${esc(a.prompt)}</td></tr>`).join("") || `<tr><td colspan="3" class="mono">No approval requests yet.</td></tr>`}</table>`;
+  } else if (view === "activity") {
+    $("list-title").textContent = "ACTIVITY"; $("list-badge").textContent = `${s.log.length} EVENTS`;
+    if (!changed("list-l", [s.log.length, s.log[s.log.length - 1]])) return;
+    body.innerHTML = `<table><tr><th>TIME</th><th>FROM</th><th>MESSAGE</th></tr>${s.log.slice().reverse().map(e => `<tr><td class="mono">${hhmmss(e.ts)}</td><td class="mono w-${esc(e.who)}">${esc(e.who)}</td><td>${esc(e.text)}</td></tr>`).join("")}</table>`;
+  } else if (view === "tools") {
+    $("list-title").textContent = "TOOLS"; $("list-badge").textContent = `${s.tools.length} READY`;
+    if (!changed("list-t", [s.tools, s.last_tool])) return;
+    const gates = {AUTO: "Runs immediately", "ASK*": "Known apps run; anything else asks you", ASK: "Always asks you first", READ: "Read-only, home folder, secrets blocked", SANDBOX: "Writes only inside the workspace"};
+    body.innerHTML = `<table><tr><th>TOOL</th><th>NAME</th><th>SAFETY</th><th>USES</th><th>LAST USED</th></tr>${s.tools.map(t => `<tr><td class="mono">${esc(t.name)}</td><td>${esc(t.label)}</td><td>${esc(gates[t.gate] || t.gate)}</td><td class="mono">${t.uses}</td><td class="mono">${t.last ? hhmmss(t.last) : "—"}</td></tr>`).join("")}</table>` +
+      (s.last_tool ? `<p class="foot">&gt; Last result (${esc(s.last_tool.name)}): ${esc(s.last_tool.result)}</p>` : "");
+  } else if (view === "system") {
+    $("list-title").textContent = "SYSTEM"; $("list-badge").textContent = "LOCAL NODE";
+    const b = s.brain || {}, y = s.system || {};
+    const rows = [["Brain", `${b.local ? "Local (Ollama)" : "Claude API"} · ${b.model}`], ["Brain status", b.online ? "online" : b.online === false ? "offline" : "starting"],
+      ["Workspace (only place Jarvis can write)", s.workspace], ["Reads", "Your home folder only; .ssh, .aws, .gnupg, .kube and AppData are blocked"],
+      ["Shell commands", "Always need your approval (button, typed yes, or spoken yes); auto-deny after 45 s"],
+      ["Voice input", s.voice ? (s.mic_on ? "on (offline Whisper, wake word “Jarvis”)" : "muted") : "off"],
+      ["CPU", `${y.cpu}% of ${y.cores} cores`], ["Memory", `${y.ram_used} / ${y.ram_total} GB`], ["Disk", `${y.disk}% used, ${y.disk_free} GB free`],
+      ["Battery", y.battery == null ? "none" : `${y.battery}% ${y.plugged ? "(plugged in)" : "(on battery)"}`], ["Uptime", ago(now - s.started)]];
+    if (!changed("list-s", rows)) return;
+    body.innerHTML = `<table>${rows.map(r => `<tr><td class="mono" style="width:340px">${esc(r[0]).toUpperCase()}</td><td>${esc(r[1])}</td></tr>`).join("")}</table>`;
+  }
+}
+
+/* ---------- live connection ---------- */
+function connect() {
+  const es = new EventSource("/events?t=" + encodeURIComponent(TOKEN));
+  es.onmessage = e => { S = JSON.parse(e.data); lastMsg = Date.now(); $("offline").hidden = true; render(S); };
+  es.onerror = () => {};
+}
+setInterval(() => { if (Date.now() - lastMsg > 4000) $("offline").hidden = false; }, 1000);
+connect();
+
+/* ---------- reactor animation ---------- */
+const TAU = Math.PI * 2;
+(function buildTicks() {
+  let h = "";
+  for (let i = 0; i < 120; i++) {
+    const a = i / 120 * TAU, long = i % 5 === 0, r1 = long ? 194 : 198, r2 = 210;
+    h += `<line x1="${(Math.cos(a) * r1).toFixed(1)}" y1="${(Math.sin(a) * r1).toFixed(1)}" x2="${(Math.cos(a) * r2).toFixed(1)}" y2="${(Math.sin(a) * r2).toFixed(1)}" stroke-width="${long ? 2 : 1.2}"/>`;
+  }
+  $("g-ticks").innerHTML = h;
+  const C = TAU * 166, segs = 10, gap = 26, dash = C / segs - gap;
+  $("seg-base").setAttribute("stroke-dasharray", `${dash} ${gap}`);
+  for (const [id, k] of [["seg-hi1", 0], ["seg-hi2", 5]]) {
+    $(id).setAttribute("stroke-dasharray", `${dash} ${C - dash}`);
+    $(id).setAttribute("stroke-dashoffset", -(k * C / segs));
+  }
+})();
+const ECG_D = (() => { let d = "M0 24"; for (let x = 0; x < 400; x += 100) d += ` H${x + 48} L${x + 53} 20 L${x + 57} 24 L${x + 61} 6 L${x + 66} 40 L${x + 70} 18 L${x + 74} 24 H${x + 100}`; return d; })();
+$("ecg-path").setAttribute("d", ECG_D);
+
+let speed = 1, speedTarget = 1, stateName = "STANDBY", t0 = performance.now(), ang = 0, ecgX = 0;
+const G = id => $(id);
+function frame(t) {
+  const dt = Math.min(0.1, (t - t0) / 1000); t0 = t;
+  speed += (speedTarget - speed) * Math.min(1, dt * 3);   // ease between states
+  ang += dt * 12 * speed;
+  G("g-text").setAttribute("transform", `rotate(${ang * 0.35})`);
+  G("g-ticks").setAttribute("transform", `rotate(${-ang * 0.5})`);
+  G("g-seg").setAttribute("transform", `rotate(${ang * (stateName === "THINKING" ? 1.6 : 0.8)})`);
+  G("g-dash").setAttribute("transform", `rotate(${-ang * 1.8})`);
+  G("g-inner").setAttribute("transform", `rotate(${ang * 2.6})`);
+  const pulse = stateName === "SPEAKING" ? 1 + 0.045 * Math.sin(t / 90) * Math.sin(t / 370)
+              : stateName === "CONFIRM" ? 1 + 0.03 * Math.sin(t / 160)
+              : 1 + 0.012 * Math.sin(t / 700);
+  G("g-core").setAttribute("transform", `scale(${pulse.toFixed(4)})`);
+  ecgX = (ecgX + dt * 40 * speed) % 100;
+  G("ecg-path").setAttribute("transform", `translate(${-ecgX - 100},0)`);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

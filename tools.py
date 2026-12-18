@@ -21,6 +21,8 @@ WORKSPACE.mkdir(parents=True, exist_ok=True)
 
 BLOCKED_PARTS = {".ssh", ".aws", ".gnupg", ".kube", "appdata"}
 MAX_READ = 20000
+# cmd.exe tools print in the OEM code page (cp437/cp850), not the ANSI one Python assumes.
+_CONSOLE_ENCODING = "oem" if os.name == "nt" else None
 
 KNOWN_APPS = {
     "notepad": "notepad.exe",
@@ -192,18 +194,34 @@ def web_search(query):
 
 
 def set_volume(percent):
+    percent = max(0, min(100, percent))
     try:
-        from ctypes import POINTER, cast
-        from comtypes import CLSCTX_ALL
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-
-        speakers = AudioUtilities.GetSpeakers()
-        iface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        vol = cast(iface, POINTER(IAudioEndpointVolume))
-        vol.SetMasterVolumeLevelScalar(max(0, min(100, percent)) / 100.0, None)
-        return f"Volume set to {percent} percent."
-    except Exception as e:  # pycaw missing or API changed
+        import comtypes
+        from pycaw.pycaw import AudioUtilities
+    except ImportError as e:
         return f"Volume control unavailable: {e}"
+    # Tools run on the brain's worker thread, which has no COM apartment of its own.
+    comtypes.CoInitialize()
+    try:
+        speakers = AudioUtilities.GetSpeakers()
+        if hasattr(speakers, "EndpointVolume"):  # pycaw 2024+
+            vol = speakers.EndpointVolume
+        else:  # older pycaw returned a raw IMMDevice
+            from ctypes import POINTER, cast
+            from comtypes import CLSCTX_ALL
+            from pycaw.pycaw import IAudioEndpointVolume
+
+            iface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            vol = cast(iface, POINTER(IAudioEndpointVolume))
+        vol.SetMasterVolumeLevelScalar(percent / 100.0, None)
+        if percent > 0:
+            vol.SetMute(0, None)
+        return f"Volume set to {percent} percent."
+    except Exception as e:
+        return f"Volume control unavailable: {e}"
+    finally:
+        vol = speakers = None  # release COM pointers before uninitialising
+        comtypes.CoUninitialize()
 
 
 def list_dir(path):
@@ -238,7 +256,9 @@ def run_command(command, confirm):
         return "User declined."
     try:
         r = subprocess.run(
-            command, shell=True, cwd=WORKSPACE, capture_output=True, text=True, timeout=60
+            command, shell=True, cwd=WORKSPACE, capture_output=True, timeout=60,
+            stdin=subprocess.DEVNULL,  # a command waiting for input must not hang Jarvis
+            text=True, encoding=_CONSOLE_ENCODING, errors="replace",
         )
     except subprocess.TimeoutExpired:
         return "Command timed out after 60 seconds."

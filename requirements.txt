@@ -1,8 +1,9 @@
 anthropic>=0.40
+httpx
 python-dotenv
 psutil
-pyttsx3
-SpeechRecognition
-PyAudio
+SpeechRecognition>=3.11
+sounddevice
+faster-whisper>=1.0
 pycaw
 comtypes
