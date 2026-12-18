@@ -237,7 +237,36 @@ class WebHUD:
                     if not self._token_ok(parse_qs(url.query).get("t", [""])[0]):
                         return self._send(403, b"bad token")
                     return self._events()
+                if url.path == "/levels":
+                    if not self._token_ok(parse_qs(url.query).get("t", [""])[0]):
+                        return self._send(403, b"bad token")
+                    return self._levels()
                 return self._send(404, b"not found")
+
+            def _levels(self):
+                """Mic and voice loudness ~30 times a second, for the waveform (kept apart from /events,
+                which sends the whole dashboard state)."""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    last, idle = None, 0
+                    while not hud._stop.is_set():
+                        li, sp = hud.listener, hud.speaker
+                        # While Jarvis talks the mic mostly hears Jarvis (and the listener ignores it anyway).
+                        talking = bool(sp and sp.speaking.is_set())
+                        mic = li.current_level() if li and hud.mic_on and not talking else 0.0
+                        voice = sp.current_level() if sp else 0.0
+                        cur = (round(mic, 2), round(voice, 2))
+                        idle = idle + 1 if cur == last else 0
+                        if idle == 0 or idle % 60 == 0:  # on change, plus a heartbeat every ~2 s
+                            self.wfile.write(f'data: {{"m":{cur[0]},"s":{cur[1]}}}\n\n'.encode())
+                            self.wfile.flush()
+                        last = cur
+                        time.sleep(1 / 30)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    pass
 
             def _events(self):
                 self.send_response(200)

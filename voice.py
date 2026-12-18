@@ -103,25 +103,52 @@ def speakable(text, max_sentences=3, max_chars=320):
     return " ".join(out)
 
 
-class Speaker:
-    """Owns the Windows SAPI voice in one thread (COM objects must stay on the thread that made them).
+def level_db(pcm):
+    """Loudness of a chunk of int16 audio in dB (full scale ~90 dB, a quiet room ~25-50 dB)."""
+    import numpy as np
 
-    pyttsx3 was dropped: on Windows its runAndWait() returns instantly after the first
-    utterance, so only the first reply was ever spoken.
+    if not len(pcm):
+        return 0.0
+    rms = float(np.sqrt(np.mean(np.square(pcm.astype(np.float32)))))
+    return 20 * float(np.log10(rms + 1e-9))
+
+
+def loudness(pcm, floor_db=40.0, span_db=40.0):
+    """0..1 loudness on a dB scale: floor_db -> 0, floor_db + span_db -> 1."""
+    return max(0.0, min(1.0, (level_db(pcm) - floor_db) / span_db)) if len(pcm) else 0.0
+
+
+class Speaker:
+    """Jarvis's voice: Windows SAPI renders each sentence into memory and sounddevice plays it.
+
+    Playing the audio ourselves (instead of letting SAPI play it) lets the HUD show a real
+    waveform of what is being said, and lets the next sentence render while this one plays.
+    If audio output through sounddevice fails, it falls back to SAPI playing directly.
+    COM objects must stay on the thread that made them, so one thread owns SAPI.
+    (pyttsx3 was dropped: on Windows its runAndWait() returns instantly after the first utterance.)
     """
 
+    RATE_HZ = 22050
+    SAPI_22KHZ_16BIT_MONO = 22
+
     def __init__(self, rate=1):
-        self.q = queue.Queue()
+        self.q = queue.Queue()  # text waiting to be rendered
+        self._play_q = queue.Queue()  # (text, rendered audio or None) waiting to be played
         self.speaking = threading.Event()
         self.ok = True
         self.rate = rate
         self.voice_name = None
         self.last_end = 0.0  # when the last utterance finished (used to time approval answers)
+        self.level = 0.0  # loudness of what is being said right now, 0..1 (HUD waveform)
+        self.level_at = 0.0
+        self._direct = False  # True: SAPI plays by itself (no waveform)
         self._pending = 0
         self._lock = threading.Lock()
-        threading.Thread(target=self._run, daemon=True).start()
+        threading.Thread(target=self._render_loop, daemon=True).start()
+        threading.Thread(target=self._play_loop, daemon=True).start()
 
-    def _run(self):
+    # ----- SAPI thread -----
+    def _render_loop(self):
         try:
             import comtypes
             import comtypes.client
@@ -138,26 +165,115 @@ class Speaker:
                     voice.Voice = voices.Item(idx)
                     break
             self.voice_name = voice.Voice.GetDescription().replace("Microsoft ", "").split(" - ")[0].replace(" Desktop", "")
+            default_out = voice.AudioOutputStream
         except Exception as e:
             print("TTS unavailable:", e)
             self.ok = False
             self.speaking.clear()
             return
+        try:
+            import numpy as np
+            import sounddevice as sd
+
+            sd.query_devices(kind="output")
+        except Exception as e:
+            print("Playing speech through SAPI directly (no waveform):", e)
+            self._direct = True
         while True:
             text = self.q.get()
+            if self._direct:
+                try:
+                    voice.AudioOutputStream = default_out
+                    voice.Speak(text, 0)  # 0 = synchronous
+                except Exception as e:
+                    print("TTS error:", e)
+                self._play_q.put((text, None))
+                continue
             try:
-                voice.Speak(text, 0)  # 0 = synchronous
+                stream = comtypes.client.CreateObject("SAPI.SpMemoryStream")
+                fmt = comtypes.client.CreateObject("SAPI.SpAudioFormat")
+                fmt.Type = self.SAPI_22KHZ_16BIT_MONO
+                stream.Format = fmt
+                voice.AudioOutputStream = stream
+                voice.Speak(text, 0)
+                pcm = np.frombuffer(bytes(stream.GetData()), dtype=np.int16)
+                self._play_q.put((text, self._trim(pcm)))
             except Exception as e:
                 print("TTS error:", e)
-            finally:
-                if self.q.empty():
-                    time.sleep(0.3)  # let the room settle so we don't hear ourselves (not between sentences)
-                self.last_end = time.time()
-                with self._lock:
-                    self._pending -= 1
-                    if self._pending == 0:
-                        self.speaking.clear()
+                self._play_q.put((text, None))
 
+    def _trim(self, pcm):
+        """Cut SAPI's leading/trailing silence so sentences flow together."""
+        import numpy as np
+
+        loud = np.flatnonzero(np.abs(pcm) > 300)
+        if not len(loud):
+            return pcm[:0]
+        start = max(0, loud[0] - int(0.04 * self.RATE_HZ))
+        end = min(len(pcm), loud[-1] + int(0.12 * self.RATE_HZ))
+        return pcm[start:end]
+
+    # ----- playback thread -----
+    def _play_loop(self):
+        while True:
+            text, pcm = self._play_q.get()
+            if pcm is not None and len(pcm) and not self._direct:
+                self._play(text, pcm)
+            else:
+                self._done_one()  # spoken directly by SAPI, or nothing to play
+            self.level = 0.0
+            self._settle_if_idle()
+
+    def _play(self, text, pcm):
+        """Play this utterance and any that arrive right after it on one open output stream."""
+        import sounddevice as sd
+
+        block = self.RATE_HZ // 50  # 20 ms
+        uncounted = True  # this utterance hasn't been marked done yet
+        try:
+            with sd.OutputStream(samplerate=self.RATE_HZ, channels=1, dtype="int16", blocksize=block) as out:
+                while True:
+                    try:
+                        for k in range(0, len(pcm), block):
+                            chunk = pcm[k:k + block]
+                            self.level, self.level_at = loudness(chunk), time.time()
+                            out.write(chunk.reshape(-1, 1))
+                    finally:
+                        self._done_one()  # counted exactly once, even if the device failed mid-way
+                        uncounted = False
+                    try:
+                        text, pcm = self._play_q.get(timeout=0.15)
+                    except queue.Empty:
+                        return  # leaving the block waits for the last chunk to finish playing
+                    if pcm is None or not len(pcm):
+                        self._done_one()
+                        return
+                    uncounted = True
+        except Exception as e:
+            print("Audio output failed; SAPI will play speech directly from now on:", e)
+            self._direct = True
+            if uncounted:
+                self._done_one()
+                self.say(text)  # not lost: SAPI says it directly
+
+    def _done_one(self):
+        with self._lock:
+            self._pending -= 1
+        self.last_end = time.time()
+
+    def _settle_if_idle(self):
+        """After the last sentence of a reply, wait a moment so we don't hear ourselves, then stop 'speaking'."""
+        with self._lock:
+            idle = self._pending <= 0 and self.q.empty() and self._play_q.empty()
+        if not (idle and self.speaking.is_set()):
+            return
+        time.sleep(0.3)
+        self.last_end = time.time()
+        with self._lock:
+            if self._pending <= 0:  # nothing new was said during the pause
+                self.speaking.clear()
+
+    # ----- public -----
     def say(self, text):
         if not self.ok:
             self.last_end = time.time()  # nothing will be spoken; count it as already said
@@ -166,6 +282,9 @@ class Speaker:
                 self._pending += 1
                 self.speaking.set()
             self.q.put(text)
+
+    def current_level(self):
+        return self.level if time.time() - self.level_at < 0.25 else 0.0
 
     def wait(self, timeout=60):
         end = time.time() + timeout
@@ -180,11 +299,13 @@ class SoundDeviceMic(sr.AudioSource if sr else object):
     to build; sounddevice ships PortAudio prebuilt for every version.
     """
 
-    def __init__(self, sample_rate=16000, chunk=1024, device=None):
+    def __init__(self, sample_rate=16000, chunk=1024, device=None, on_level=None):
         self.SAMPLE_RATE = sample_rate
         self.SAMPLE_WIDTH = 2  # int16
         self.CHUNK = chunk
         self.device = device
+        self.on_level = on_level  # callback(0..1 loudness) per chunk read, for the HUD waveform
+        self._noise_db = None  # background noise level, tracked so any mic/room reads 0 when quiet
         self.stream = None
         self._sd = None
 
@@ -207,13 +328,25 @@ class SoundDeviceMic(sr.AudioSource if sr else object):
 
     def read(self, frames):  # called by Recognizer as source.stream.read(CHUNK)
         data, _overflowed = self._sd.read(frames)
-        return bytes(data)
+        data = bytes(data)
+        self._report(data)
+        return data
+
+    def _report(self, data):
+        if self.on_level and data:
+            import numpy as np
+
+            db = level_db(np.frombuffer(data, dtype=np.int16))
+            # Follow quiet moments immediately, drift up slowly (~1 dB/s), so speech doesn't become "noise".
+            self._noise_db = db if self._noise_db is None else min(db, self._noise_db + 0.06)
+            self.on_level(max(0.0, min(1.0, (db - self._noise_db - 6) / 30)))
 
     def drain(self):
         """Throw away buffered audio (e.g. Jarvis's own voice captured while speaking)."""
         n = self._sd.read_available
         if n:
-            self._sd.read(n)
+            data, _ = self._sd.read(n)
+            self._report(bytes(data))
 
 
 class Listener:
@@ -242,6 +375,15 @@ class Listener:
 
         self.whisper = None
         self.status = "starting"
+        self.level = 0.0  # mic loudness 0..1 (HUD waveform)
+        self.level_at = 0.0
+
+    def _on_level(self, value):
+        self.level, self.level_at = value, time.time()
+
+    def current_level(self):
+        """Mic loudness right now; 0 when the mic isn't being read (muted, or busy transcribing)."""
+        return self.level if time.time() - self.level_at < 0.3 else 0.0
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
@@ -307,7 +449,7 @@ class Listener:
         print("Microphone keeps failing; voice input stopped.")
 
     def _session(self):
-        mic = SoundDeviceMic()
+        mic = SoundDeviceMic(on_level=self._on_level)
         source = mic.__enter__()
         try:
             self.rec.adjust_for_ambient_noise(source, duration=1.0)

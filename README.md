@@ -27,6 +27,11 @@ Replies are streamed: Jarvis starts speaking as soon as the first sentence is re
 on the local model) while the rest is still being written, and speaks at most three sentences;
 the full reply is in the dashboard.
 
+The ring of bars around the reactor core is a live waveform: it follows the microphone while Jarvis
+listens (relative to your room's background noise) and Jarvis's own voice while it speaks. Speech is
+rendered by Windows SAPI into memory and played with sounddevice, which is what makes the real
+levels available; if that audio output fails, SAPI plays directly and the ring stays still.
+
 Looking at the screen: Jarvis takes a screenshot (hiding its own window for a moment) and asks a
 local vision model about it. On a 4 GB graphics card the brain and the vision model take turns in
 GPU memory, so a screen question takes about 25-35 seconds; Jarvis says "One moment, taking a look"
@@ -77,7 +82,8 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
 - `main.py` wires everything; its `Confirmer` pauses the brain until you approve risky actions.
 - `brain.py` is the tool-use loop (local Ollama or the Claude API).
 - `tools.py` holds the laptop abilities and the file-safety rules.
-- `voice.py` is the mouth (Windows SAPI, sentence-by-sentence) and ears (sounddevice mic, Whisper, "Jarvis" wake word).
+- `voice.py` is the mouth (Windows SAPI rendered to memory, played sentence by sentence) and ears
+  (sounddevice mic, Whisper, "Jarvis" wake word), and measures both for the waveform.
 - `vision.py` takes screenshots and asks the local vision model about them.
 - `memory.py` is the long-term memory: the JSON file, the fact-extraction prompt and the forget rules.
 - `webui.py` + `ui/index.html` are the dashboard: a local page in a borderless Edge window.

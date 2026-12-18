@@ -248,6 +248,7 @@ td.mono{font:12.5px var(--mono);color:var(--muted);white-space:nowrap}
         <circle r="140" fill="none" style="stroke:color-mix(in srgb,var(--accent) 45%,transparent)" stroke-width="1.2"/>
         <g id="g-dash" class="glow"><circle r="124" fill="none" stroke-width="5" stroke-dasharray="20 13" style="stroke:var(--state)"/></g>
         <g id="g-inner"><circle r="108" fill="none" stroke-width="1" stroke-dasharray="2 6" style="stroke:color-mix(in srgb,var(--accent) 70%,transparent)"/></g>
+        <g id="g-wave" class="glow" stroke-linecap="round" style="stroke:var(--state)"></g>
         <g id="g-core"><circle r="96" fill="url(#coreGrad)"/>
           <circle r="96" fill="none" stroke-width="2" class="glow" style="stroke:color-mix(in srgb,var(--state) 80%,transparent)"/></g>
       </svg>
@@ -556,6 +557,41 @@ const TAU = Math.PI * 2;
     $(id).setAttribute("stroke-dashoffset", -(k * C / segs));
   }
 })();
+/* waveform: 64 bars around the core, driven by real mic / voice loudness from /levels */
+const WAVE_N = 64, WAVE_R = 99, waveEls = [], waveW = [], waveCS = [];
+(function buildWave() {
+  let h = "";
+  for (let i = 0; i < WAVE_N; i++) {
+    const a = i / WAVE_N * TAU - Math.PI / 2, c = Math.cos(a), sn = Math.sin(a);
+    waveCS.push([c, sn]);
+    waveW.push(0.55 + 0.45 * Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1));  // fixed per-bar variation
+    h += `<line x1="${(c * WAVE_R).toFixed(1)}" y1="${(sn * WAVE_R).toFixed(1)}" x2="${(c * WAVE_R).toFixed(1)}" y2="${(sn * WAVE_R).toFixed(1)}" stroke-width="2.6"/>`;
+  }
+  $("g-wave").innerHTML = h;
+  waveEls.push(...$("g-wave").children);
+})();
+let LV = {m: 0, s: 0}, lvAt = 0;
+const waveHist = new Array(WAVE_N / 2 + 1).fill(0);
+let waveTick = 0;
+(function connectLevels() {
+  const es = new EventSource("/levels?t=" + encodeURIComponent(TOKEN));
+  es.onmessage = e => { LV = JSON.parse(e.data); lvAt = Date.now(); };
+})();
+function drawWave(dt) {
+  if (Date.now() - lvAt > 3000) LV = {m: 0, s: 0};          // stream gone: settle to a still ring
+  waveTick += dt;
+  if (waveTick >= 1 / 30) {                                    // newest level at the top, older ones flow down both sides
+    waveTick = 0; waveHist.pop(); waveHist.unshift(Math.max(LV.m, LV.s));
+  }
+  $("g-wave").style.stroke = LV.s > LV.m ? "var(--accent2)" : "var(--state)";
+  for (let i = 0; i < WAVE_N; i++) {
+    const k = i <= WAVE_N / 2 ? i : WAVE_N - i, v = waveHist[k] * waveW[i], len = 1.5 + v * 24, [c, sn] = waveCS[i];
+    const el = waveEls[i];
+    el.setAttribute("x2", (c * (WAVE_R + len)).toFixed(1));
+    el.setAttribute("y2", (sn * (WAVE_R + len)).toFixed(1));
+    el.setAttribute("stroke-opacity", (0.25 + Math.min(0.75, v * 1.6)).toFixed(2));
+  }
+}
 const ECG_D = (() => { let d = "M0 24"; for (let x = 0; x < 400; x += 100) d += ` H${x + 48} L${x + 53} 20 L${x + 57} 24 L${x + 61} 6 L${x + 66} 40 L${x + 70} 18 L${x + 74} 24 H${x + 100}`; return d; })();
 $("ecg-path").setAttribute("d", ECG_D);
 
@@ -576,6 +612,7 @@ function frame(t) {
   G("g-core").setAttribute("transform", `scale(${pulse.toFixed(4)})`);
   ecgX = (ecgX + dt * 40 * speed) % 100;
   G("ecg-path").setAttribute("transform", `translate(${-ecgX - 100},0)`);
+  drawWave(dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
