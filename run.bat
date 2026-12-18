@@ -26,10 +26,18 @@ where ollama >nul 2>&1 || (
   echo then open a new terminal and run this again. Or set JARVIS_BRAIN=claude in .env to use the Claude API.
   pause & exit /b 1
 )
-findstr /r /c:"^ *JARVIS_MODEL" .env >nul && goto run
+findstr /r /c:"^ *JARVIS_MODEL" .env >nul && goto vision
 ollama list | findstr /i /c:"qwen2.5:3b" >nul || (
   echo Downloading the default local model qwen2.5:3b ^(about 2 GB, one time only^)...
   ollama pull qwen2.5:3b || (echo Model download failed. & pause & exit /b 1)
+)
+
+:vision
+rem The screen-reading model is optional: without it Jarvis runs, it just can't look at the screen.
+findstr /r /c:"^ *JARVIS_VISION_MODEL" .env >nul && goto run
+ollama list | findstr /i /c:"qwen3-vl:2b-instruct" >nul || (
+  echo Downloading the screen-reading model qwen3-vl:2b-instruct ^(about 2 GB, one time only^)...
+  ollama pull qwen3-vl:2b-instruct || echo Could not download it. Jarvis will run but cannot look at the screen until you run: ollama pull qwen3-vl:2b-instruct
 )
 
 :run

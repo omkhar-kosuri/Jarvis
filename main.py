@@ -80,7 +80,12 @@ def main():
         if hasattr(hud, "tool_used"):
             hud.tool_used(name, args, out)
 
-    brain = Brain(confirmer.ask, on_tool=on_tool)
+    def on_tool_start(name, args):
+        if name == "look_at_screen":  # the slowest tool (~25 s on the local model): say so instead of going quiet
+            hud.log("SYSTEM", "Taking a screenshot to look at\u2026")
+            speaker.say("One moment, taking a look.")
+
+    brain = Brain(confirmer.ask, on_tool=on_tool, on_tool_start=on_tool_start)
     speaker = Speaker()
     confirmer.speaker = speaker
 
@@ -96,7 +101,7 @@ def main():
             try:
                 hud.log("YOU", text)
                 hud.set_state("THINKING")
-                live = hud.begin_reply() if hasattr(hud, "begin_reply") else None
+                live = None  # the JARVIS activity entry, created when the first words arrive (after any tool lines)
                 streamed = []
 
                 def speak(sentence):  # called as soon as each sentence is complete
@@ -107,10 +112,14 @@ def main():
                 sentences = SentenceStream(speak)
 
                 def on_text(piece):
+                    nonlocal live
                     streamed.append(piece)
                     sentences.feed(piece)
-                    if live is not None:
-                        hud.update_reply(live, "".join(streamed).strip())
+                    so_far = "".join(streamed).strip()
+                    if so_far and hasattr(hud, "begin_reply"):
+                        if live is None:
+                            live = hud.begin_reply()
+                        hud.update_reply(live, so_far)
 
                 reply = brain.ask(text, on_text=on_text)
                 sentences.close()

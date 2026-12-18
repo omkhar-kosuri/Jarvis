@@ -89,16 +89,16 @@ nav .count{color:var(--warn)}
 .srow .det{font:11px var(--mono);color:var(--muted);width:118px;text-align:right}
 
 /* tools */
-.next{display:flex;justify-content:space-between;align-items:baseline;margin:2px 0 8px}
+.next{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 5px}
 .next .v{font:600 14px var(--mono);color:var(--accent)}
-.trow{display:grid;grid-template-columns:58px 1fr auto;align-items:center;height:24px;padding:0 10px;margin:0 -10px}
+.trow{display:grid;grid-template-columns:58px 1fr auto;align-items:center;height:22px;padding:0 10px;margin:0 -10px}
 .trow .t{font:13px var(--mono);color:var(--muted)}
 .trow .n{font:300 15px var(--sans);color:var(--text)}
 .trow .g{font:10.5px var(--mono);letter-spacing:1px;color:var(--muted)}
 .trow.ask .g{color:var(--warn)}
 .trow.hl{background:color-mix(in srgb,var(--accent) 11%,transparent)}
 .trow.hl .t{color:var(--accent)}
-.foot{font:300 13px var(--sans);color:var(--muted);margin-top:8px}
+.foot{font:300 13px var(--sans);color:var(--muted);margin-top:5px}
 
 /* pulse */
 .big{display:flex;align-items:flex-end;gap:10px}
@@ -514,7 +514,7 @@ function renderList(s, now) {
   } else if (view === "tools") {
     $("list-title").textContent = "TOOLS"; $("list-badge").textContent = `${s.tools.length} READY`;
     if (!changed("list-t", [s.tools, s.last_tool])) return;
-    const gates = {AUTO: "Runs immediately", "ASK*": "Known apps run; anything else asks you", ASK: "Always asks you first", READ: "Read-only, home folder, secrets blocked", SANDBOX: "Writes only inside the workspace"};
+    const gates = {AUTO: "Runs immediately", "ASK*": "Known apps run; anything else asks you", ASK: "Always asks you first", READ: "Read-only, home folder, secrets blocked", SANDBOX: "Writes only inside the workspace", SCREEN: "Local brain: stays on this laptop. Claude brain: asks before uploading"};
     body.innerHTML = `<table><tr><th>TOOL</th><th>NAME</th><th>SAFETY</th><th>USES</th><th>LAST USED</th></tr>${s.tools.map(t => `<tr><td class="mono">${esc(t.name)}</td><td>${esc(t.label)}</td><td>${esc(gates[t.gate] || t.gate)}</td><td class="mono">${t.uses}</td><td class="mono">${t.last ? hhmmss(t.last) : "—"}</td></tr>`).join("")}</table>` +
       (s.last_tool ? `<p class="foot">&gt; Last result (${esc(s.last_tool.name)}): ${esc(s.last_tool.result)}</p>` : "");
   } else if (view === "system") {

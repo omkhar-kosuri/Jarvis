@@ -118,6 +118,15 @@ TOOL_SCHEMAS = [
         },
     },
     {
+        "name": "look_at_screen",
+        "description": "Your eyes: takes a screenshot of the user's screen right now and answers a question about it. You CAN see the screen through this tool, so never say you can't. Use it for anything about what is on the screen: 'can you see my screen', 'what's on my screen', 'read this error', 'what app is open', 'summarise this page'. Pass the user's question.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"question": {"type": "string", "description": "What to find out from the screenshot."}},
+            "required": ["question"],
+        },
+    },
+    {
         "name": "run_command",
         "description": "Run a Windows shell command (cmd). The user must approve every command. Working directory is the Jarvis workspace.",
         "input_schema": {
@@ -287,6 +296,10 @@ def run_tool(name, args, confirm):
             return write_file(args["path"], args["content"])
         if name == "run_command":
             return run_command(args["command"], confirm)
+        if name == "look_at_screen":
+            from vision import ask_local_vision, capture_screen
+
+            return ask_local_vision(capture_screen(), args.get("question") or "What is on the screen?")
         return f"Unknown tool {name}"
     except PermissionError as e:
         return f"Denied: {e}"

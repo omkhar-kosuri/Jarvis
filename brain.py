@@ -19,7 +19,9 @@ SYSTEM = f"""You are J.A.R.V.I.S., a personal AI assistant running on the user's
 
 Your replies are SPOKEN ALOUD, so: keep them to one to three short sentences, plain speech, no markdown, no lists, no emoji, no code in speech. When you write code or long content, save it with write_file and just say where it is.
 Use your tools to act rather than describing what you could do. Only call a tool when the request needs it; for chat, just answer.
-Never guess live facts about this laptop (time, date, battery, CPU, memory, disk, files): call the tool and report what it returns. Files you create go in {WORKSPACE}.
+Never guess live facts about this laptop (time, date, battery, CPU, memory, disk, files): call the tool and report what it returns.
+You can see the screen with look_at_screen. When the user asks about their screen or what is in front of them, that request is your permission: call it, then answer from what it returns.
+Files you create go in {WORKSPACE}.
 If a tool is declined or fails, say so briefly and offer an alternative. Never claim to have done something you did not do."""
 
 MAX_STEPS = 10
@@ -38,13 +40,14 @@ def pick_backend():
 class Brain:
     """Keeps the conversation and runs the tool loop. `ask()` is blocking and thread-safe."""
 
-    def __init__(self, confirm, backend=None, on_tool=None):
+    def __init__(self, confirm, backend=None, on_tool=None, on_tool_start=None):
         self.backend = backend or pick_backend()
         self.local = self.backend == "ollama"
         self.confirm = self._timed_confirm
         self._raw_confirm = confirm
         self._waited = 0.0  # seconds spent waiting for the user's approval this turn
         self.on_tool = on_tool  # callback(name, args, result) for the HUD
+        self.on_tool_start = on_tool_start  # callback(name, args) just before a tool actually runs
         self.history = []
         self.lock = threading.Lock()
         if self.local:
@@ -134,6 +137,7 @@ class Brain:
             finally:
                 # Reply time excludes the time spent waiting for you to approve something.
                 self.stats["latencies"].append(round(time.time() - t0 - self._waited, 2))
+            self._drop_images(self.history)
             if reply == LOOP_MSG:
                 del self.history[start:]
                 if on_text:
@@ -174,6 +178,15 @@ class Brain:
                 results = []
                 for block in resp.content:
                     if block.type == "tool_use":
+                        if block.name == "look_at_screen" and not self.local:
+                            content, out = self._screen_for_claude(block.input)
+                            self.stats["tool_calls"] += 1
+                            if self.on_tool:
+                                self.on_tool(block.name, block.input, out)
+                            results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
+                            continue
+                        if self.on_tool_start:
+                            self.on_tool_start(block.name, block.input)
                         out = run_tool(block.name, block.input, self.confirm)
                         self.stats["tool_calls"] += 1
                         if self.on_tool:
@@ -183,6 +196,33 @@ class Brain:
             return LOOP_MSG
         finally:
             self.stats["token_series"].append(turn_tokens)
+
+    def _screen_for_claude(self, args):
+        """Claude can see images itself: send the screenshot as image input, after asking you."""
+        if not self.confirm("Send a screenshot of your screen to Claude"):
+            return "User declined to share the screen.", "User declined."
+        from vision import capture_screen, image_block, to_jpeg_b64
+
+        if self.on_tool_start:
+            self.on_tool_start("look_at_screen", args)
+
+        try:
+            b64 = to_jpeg_b64(capture_screen())
+        except Exception as e:
+            return f"Screenshot failed: {e}", f"Screenshot failed: {e}"
+        question = args.get("question") or "What is on the screen?"
+        return [image_block(b64), {"type": "text", "text": f"Screenshot of the user's screen. Question: {question}"}], \
+            "Screenshot sent to Claude."
+
+    @staticmethod
+    def _drop_images(history):
+        """Screenshots are only needed for the turn they were taken in; resending them costs tokens."""
+        for msg in history:
+            if msg["role"] == "user" and isinstance(msg["content"], list):
+                for part in msg["content"]:
+                    if part.get("type") == "tool_result" and isinstance(part.get("content"), list):
+                        part["content"] = [c if c.get("type") != "image" else {"type": "text", "text": "[screenshot]"}
+                                           for c in part["content"]]
 
     def _error_reply(self, e):
         if isinstance(e, anthropic.AuthenticationError):

@@ -37,6 +37,7 @@ TOOL_INFO = {  # display name, needs approval
     "list_dir": ("List folder", "READ"),
     "read_file": ("Read file", "READ"),
     "write_file": ("Write file", "SANDBOX"),
+    "look_at_screen": ("Look at screen", "SCREEN"),
     "run_command": ("Run command", "ASK"),
 }
 

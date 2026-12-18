@@ -9,8 +9,9 @@ offline Whisper, and the voice is Windows' built-in speech. The Claude API is an
 1. Install Python 3.10+ from python.org (tick "Add to PATH"). Tested on Python 3.14.
 2. Install Ollama: `winget install Ollama.Ollama`, then open a new terminal.
 3. Double-click `run.bat`. The first run installs the Python packages, downloads the default
-   model `qwen2.5:3b` (about 2 GB), and opens the dashboard. On first use of the mic it also
-   downloads the Whisper `base.en` speech model (about 145 MB).
+   model `qwen2.5:3b` and the screen-reading model `qwen3-vl:2b-instruct` (about 2 GB each),
+   and opens the dashboard. On first use of the mic it also downloads the Whisper `base.en`
+   speech model (about 145 MB).
 4. Say **"Jarvis, what's my system status?"**, or type in the command box.
 
 Options: `run.bat --no-voice` (typing only), `--classic` (the old tkinter HUD),
@@ -18,7 +19,17 @@ Options: `run.bat --no-voice` (typing only), `--classic` (the old tkinter HUD),
 Closing the dashboard window quits Jarvis.
 
 Try: "open chrome", "set volume to 40", "write a python script that renames files by date and save it",
-"list my Documents folder", "run ipconfig" (asks approval), "search for GATE syllabus".
+"list my Documents folder", "run ipconfig" (asks approval), "search for GATE syllabus",
+"what's on my screen?", "read the error on my screen".
+
+Replies are streamed: Jarvis starts speaking as soon as the first sentence is ready (about 0.6 s
+on the local model) while the rest is still being written, and speaks at most three sentences;
+the full reply is in the dashboard.
+
+Looking at the screen: Jarvis takes a screenshot (hiding its own window for a moment) and asks a
+local vision model about it. On a 4 GB graphics card the brain and the vision model take turns in
+GPU memory, so a screen question takes about 25-35 seconds; Jarvis says "One moment, taking a look"
+meanwhile. With the Claude brain, Claude reads the screenshot itself.
 
 ## Settings (`.env`, all optional)
 
@@ -26,6 +37,7 @@ Try: "open chrome", "set volume to 40", "write a python script that renames file
 |---|---|---|
 | `JARVIS_BRAIN` | `ollama` | `ollama` (free, local) or `claude` (paid Claude API, needs `ANTHROPIC_API_KEY`) |
 | `JARVIS_MODEL` | `qwen2.5:3b` / `claude-sonnet-5-5` | Model name. For Ollama, `ollama pull <name>` first |
+| `JARVIS_VISION_MODEL` | `qwen3-vl:2b-instruct` | Local model for screen questions (Ollama brain only). Use an *instruct* model: "thinking" ones can spend their whole answer reasoning |
 | `JARVIS_WHISPER_MODEL` | `base.en` | Speech model: `tiny.en` is faster, `small.en` more accurate |
 | `JARVIS_USER_TITLE` | `sir` | How Jarvis addresses you |
 | `JARVIS_WORKSPACE` | `~/JarvisWorkspace` | The only folder Jarvis may write to |
@@ -42,6 +54,8 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
   typing "yes", or saying "yes". No answer in 45 seconds means no. Any negative word wins
   ("no, don't do it" is a no), and speech that overlaps Jarvis's own voice is ignored, so it
   cannot approve itself.
+- Screenshots: with the local brain they never leave the laptop. With the Claude brain, Jarvis asks
+  for approval before each screenshot is uploaded, and old screenshots are dropped from the conversation.
 - The dashboard server listens on 127.0.0.1 only and every request needs a random per-launch
   token, so other web pages cannot send commands or approvals.
 
@@ -50,6 +64,7 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
 - `main.py` wires everything; its `Confirmer` pauses the brain until you approve risky actions.
 - `brain.py` is the tool-use loop (local Ollama or the Claude API).
 - `tools.py` holds the laptop abilities and the file-safety rules.
-- `voice.py` is the mouth (Windows SAPI) and ears (sounddevice mic, Whisper, "Jarvis" wake word).
+- `voice.py` is the mouth (Windows SAPI, sentence-by-sentence) and ears (sounddevice mic, Whisper, "Jarvis" wake word).
+- `vision.py` takes screenshots and asks the local vision model about them.
 - `webui.py` + `ui/index.html` are the dashboard: a local page in a borderless Edge window.
 - `hud.py` is the classic tkinter HUD (`--classic`).
