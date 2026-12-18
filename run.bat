@@ -2,16 +2,16 @@
 setlocal
 cd /d "%~dp0"
 
-rem ---- 1. Python environment (re-runs until an install fully succeeds) ----
+rem ---- 1. Python environment (installs again whenever requirements.txt changes, or after a failed install) ----
 if not exist .venv\Scripts\python.exe (
   echo First run: creating the Python environment...
   python -m venv .venv || (echo Python 3.10+ is required. Install it from python.org and tick "Add to PATH". & pause & exit /b 1)
 )
-if not exist .venv\.installed (
+fc /b requirements.txt .venv\.installed >nul 2>&1 || (
   echo Installing requirements...
   .venv\Scripts\python.exe -m pip install --upgrade pip >nul
   .venv\Scripts\python.exe -m pip install -r requirements.txt || (echo. & echo Installing requirements failed - see the error above. & pause & exit /b 1)
-  echo ok> .venv\.installed
+  copy /y requirements.txt .venv\.installed >nul
 )
 
 rem ---- 2. Settings (optional: the free local brain needs no key) ----

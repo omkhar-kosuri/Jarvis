@@ -42,6 +42,29 @@ TOOL_INFO = {  # display name, needs approval
 }
 
 
+def _jarvis_windows():
+    """Top-level windows showing the dashboard (its page title), including minimised ones."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(64)
+            user32.GetWindowTextW(hwnd, buf, 64)
+            if buf.value == "J.A.R.V.I.S.":
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
 def _find_edge():
     candidates = [
         shutil.which("msedge"),
@@ -76,6 +99,8 @@ class WebHUD:
         self.clients = 0
         self.ever_connected = False
         self.last_client_change = time.time()
+        self.tray = None  # set by main.py when the tray icon is on
+        self._edge_proc = None
         self._stop = threading.Event()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler_class())
         self.httpd.daemon_threads = True
@@ -111,6 +136,13 @@ class WebHUD:
 
     def set_state(self, state):
         self.state = state
+        if self.tray:
+            self.tray.set_state("CONFIRM" if self.pending else state)
+        self._changed()
+
+    def set_mic(self, on):
+        self.mic_on = bool(on)
+        self.on_mic_toggle(self.mic_on)
         self._changed()
 
     def show_confirm(self, show, prompt=None, timeout=45):
@@ -120,6 +152,11 @@ class WebHUD:
                             "kind": kind, "since": time.time(), "timeout": timeout}
         else:
             self.pending = None
+        if self.tray:
+            self.tray.set_state("CONFIRM" if show else self.state)
+            if show and not _jarvis_windows():  # an approval must never wait unseen in the background
+                self.open_window()
+                self.tray.notify(f"Approval needed: {self.pending['prompt']}")
         self._changed()
 
     def record_approval(self, prompt, result):
@@ -310,8 +347,7 @@ class WebHUD:
                     if pend and body.get("id") == pend["id"]:  # answer only the request on screen
                         hud.on_confirm_click(bool(body.get("yes")))
                 elif path == "/api/mic":
-                    hud.mic_on = bool(body.get("on"))
-                    hud.on_mic_toggle(hud.mic_on)
+                    hud.set_mic(body.get("on"))
                     hud._changed()
                 else:
                     return self._send(404, b"not found")
@@ -332,29 +368,56 @@ class WebHUD:
             self._changed()
             self._stop.wait(1.0)
 
-    def run(self, open_window=True):
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        threading.Thread(target=self._stats_loop, daemon=True).start()
-        edge = _find_edge() if open_window else None
-        proc = None
+    def open_window(self):
+        """Show the dashboard: bring an existing window to the front, or open a new one."""
+        wins = _jarvis_windows()
+        if wins:
+            import ctypes
+
+            ctypes.windll.user32.ShowWindow(wins[0], 9)  # SW_RESTORE
+            ctypes.windll.user32.SetForegroundWindow(wins[0])
+            return
+        edge = _find_edge()
         if edge:
-            proc = subprocess.Popen([
+            self._edge_proc = subprocess.Popen([
                 edge, f"--app={self.url}", f"--user-data-dir={PROFILE_DIR}",
                 "--window-size=1500,920", "--window-position=10,10",
                 "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
             ])
-        elif open_window:
+        else:
             webbrowser.open(self.url)
-        print(f"HUD: {self.url.split('?')[0]}  (close the window or press Ctrl+C to quit)")
+
+    def quit(self):
+        self._stop.set()
+
+    def run(self, open_window=True, start_hidden=False):
+        """Serve the dashboard until quit. Without a tray icon, closing the window quits;
+        with one, Jarvis keeps running in the background until "Quit" in the tray menu."""
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self._stats_loop, daemon=True).start()
+        if self.tray:
+            self.tray.start()
+        if open_window and not (start_hidden and self.tray):
+            self.open_window()
+        how = "use Quit in the tray icon's menu" if self.tray else "close the window"
+        print(f"HUD: {self.url.split('?')[0]}  ({how} or press Ctrl+C to quit)")
+        window_was_open = False
         try:
-            while True:
-                time.sleep(0.5)
-                edge_gone = proc is None or proc.poll() is not None
-                idle = time.time() - self.last_client_change
+            while not self._stop.wait(0.5):
                 if not open_window:
                     continue
-                if edge_gone and self.clients == 0 and ((self.ever_connected and idle > 4) or idle > 60):
-                    break
+                idle = time.time() - self.last_client_change
+                edge_alive = self._edge_proc is not None and self._edge_proc.poll() is None
+                closed = not edge_alive and self.clients == 0 and ((self.ever_connected and idle > 4) or idle > 60)
+                if not self.tray:
+                    if closed:
+                        break
+                    continue
+                if self.clients:
+                    window_was_open = True
+                elif closed and window_was_open:
+                    window_was_open = False
+                    self.tray.window_closed()
         except KeyboardInterrupt:
             pass
         finally:
@@ -363,4 +426,10 @@ class WebHUD:
     def close(self):
         self._stop.set()
         self._changed()
+        if self.tray:
+            self.tray.stop()
+        for hwnd in _jarvis_windows():  # quitting from the tray also closes the dashboard window
+            import ctypes
+
+            ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
         self.httpd.shutdown()

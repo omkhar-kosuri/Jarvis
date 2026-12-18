@@ -15,8 +15,28 @@ offline Whisper, and the voice is Windows' built-in speech. The Claude API is an
 4. Say **"Jarvis, what's my system status?"**, or type in the command box.
 
 Options: `run.bat --no-voice` (typing only), `--classic` (the old tkinter HUD),
-`--no-window` (prints the dashboard's private link instead of opening a window).
-Closing the dashboard window quits Jarvis.
+`--no-window` (prints the dashboard's private link instead of opening a window),
+`--no-tray` (no tray icon: closing the window quits, as before), `--tray` (start hidden in the tray).
+
+### System tray and start with Windows
+
+Jarvis puts an arc-reactor icon in the system tray (it may be in the `^` overflow; drag it out to
+keep it visible). Closing the dashboard window keeps Jarvis running and listening; the first time,
+a notification says so. Right-click the icon for:
+
+- **Open dashboard** (or double-click the icon): brings the window back, or focuses it if it's open.
+- **Microphone on**: the same switch as the dashboard's mic button.
+- **Start with Windows**: off until you tick it. It adds a per-user entry (no admin rights) under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that starts Jarvis hidden in the tray, with
+  no console window, after you sign in. Untick it to remove the entry. If you move the project
+  folder, untick and tick it again so the entry points to the new place.
+- **Quit Jarvis**: stops it and closes the dashboard window.
+
+The icon turns amber when an approval is waiting, and if the dashboard is closed at that moment it
+opens by itself, so a request never waits unseen. Only one Jarvis runs at a time; starting a second
+one shows a message instead (two would fight over the mic and speakers). When started from the tray
+entry there is no console, so its output goes to `jarvis.log` in the workspace folder. The first
+start after a reboot can take 30-40 seconds while Windows loads the speech and AI libraries from disk.
 
 Try: "open chrome", "set volume to 40", "write a python script that renames files by date and save it",
 "list my Documents folder", "run ipconfig" (asks approval), "search for GATE syllabus",
@@ -91,4 +111,6 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
 - `vision.py` takes screenshots and asks the local vision model about them.
 - `memory.py` is the long-term memory: the JSON file, the fact-extraction prompt and the forget rules.
 - `webui.py` + `ui/index.html` are the dashboard: a local page in a borderless Edge window.
+- `tray.py` is the tray icon (drawn in code, no image files), the start-with-Windows entry and the
+  one-instance guard.
 - `hud.py` is the classic tkinter HUD (`--classic`).

@@ -8,3 +8,4 @@ faster-whisper>=1.0
 pycaw
 comtypes
 pillow
+pystray

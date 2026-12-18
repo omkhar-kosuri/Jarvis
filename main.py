@@ -1,6 +1,8 @@
 """J.A.R.V.I.S. - run with:  python main.py
 Options: --no-voice (typing only), --classic (old tkinter HUD instead of the dashboard),
-         --no-window (don't open the dashboard window; prints its private URL instead)."""
+         --no-window (don't open the dashboard window; prints its private URL instead),
+         --tray (start hidden in the system tray; used by "Start with Windows"),
+         --no-tray (no tray icon: closing the window quits, as before)."""
 import datetime
 import os
 import sys
@@ -10,6 +12,21 @@ import time
 from dotenv import load_dotenv
 
 load_dotenv()
+
+
+def _log_to_file_without_console():
+    """Started by pythonw (e.g. at login) there is no console: keep output in the workspace instead.
+    Runs before the heavy imports, so even an import error at startup is recorded."""
+    if sys.stdout is None or sys.stderr is None:
+        from tools import WORKSPACE
+
+        log = open(WORKSPACE / "jarvis.log", "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+        print(f"--- started {datetime.datetime.now():%Y-%m-%d %H:%M:%S}")
+
+
+_log_to_file_without_console()
 
 from brain import PLACEHOLDER_KEYS, Brain, pick_backend  # noqa: E402
 
@@ -69,7 +86,26 @@ def make_hud(classic, **callbacks):
     return HUD(**callbacks)
 
 
+def make_tray(hud, listener):
+    if "--no-tray" in sys.argv or "--no-window" in sys.argv or not hasattr(hud, "open_window"):
+        return None
+    try:
+        from tray import Tray
+
+        return Tray(on_open=hud.open_window, on_quit=hud.quit,
+                    mic_state=(lambda: hud.mic_on) if listener else None, on_mic=hud.set_mic)
+    except Exception as e:  # pystray missing or no tray available: the window is the app, as before
+        print("Tray icon unavailable:", e)
+        return None
+
+
 def main():
+    if sys.platform == "win32":
+        from tray import already_running, tell_user
+
+        if already_running():  # two Jarvises would fight over the mic and speakers
+            tell_user("J.A.R.V.I.S. is already running. Use its icon in the system tray.")
+            return
     use_voice = "--no-voice" not in sys.argv
     confirmer = Confirmer()
     busy = threading.Lock()
@@ -187,9 +223,12 @@ def main():
             brain.keep_warm()
 
     threading.Thread(target=warm, daemon=True).start()
+    hud.tray = make_tray(hud, listener)
     if "--no-window" in sys.argv and hasattr(hud, "url"):
         print("Dashboard (keep this link private):", hud.url, flush=True)
         hud.run(open_window=False)
+    elif hasattr(hud, "open_window"):
+        hud.run(start_hidden="--tray" in sys.argv)
     else:
         hud.run()
 
