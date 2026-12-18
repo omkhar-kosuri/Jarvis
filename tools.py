@@ -15,9 +15,12 @@ from pathlib import Path
 
 import psutil
 
+from memory import Memory
+
 HOME = Path.home().resolve()
 WORKSPACE = Path(os.environ.get("JARVIS_WORKSPACE", HOME / "JarvisWorkspace")).expanduser().resolve()
 WORKSPACE.mkdir(parents=True, exist_ok=True)
+MEMORY_FILE = WORKSPACE / "jarvis_memory.json"
 
 BLOCKED_PARTS = {".ssh", ".aws", ".gnupg", ".kube", "appdata"}
 MAX_READ = 20000
@@ -255,6 +258,8 @@ def read_file(path):
 
 def write_file(path, content):
     p = _resolve(path, must_be_in_workspace=True)
+    if p.parent == MEMORY_FILE.parent and p.name.lower().startswith(MEMORY_FILE.stem.lower()):
+        return "Denied: memory is changed only with the remember and forget tools."
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8")
     return f"Wrote {len(content)} characters to {p}"
@@ -273,6 +278,9 @@ def run_command(command, confirm):
         return "Command timed out after 60 seconds."
     out = (r.stdout + r.stderr).strip()
     return f"exit code {r.returncode}\n{out[:4000]}"
+
+
+MEMORY = Memory(MEMORY_FILE)
 
 
 def run_tool(name, args, confirm):

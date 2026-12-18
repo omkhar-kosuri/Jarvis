@@ -20,7 +20,8 @@ Closing the dashboard window quits Jarvis.
 
 Try: "open chrome", "set volume to 40", "write a python script that renames files by date and save it",
 "list my Documents folder", "run ipconfig" (asks approval), "search for GATE syllabus",
-"what's on my screen?", "read the error on my screen".
+"what's on my screen?", "read the error on my screen",
+"my name is Sam and I'm learning Rust" (remembered for next time).
 
 Replies are streamed: Jarvis starts speaking as soon as the first sentence is ready (about 0.6 s
 on the local model) while the rest is still being written, and speaks at most three sentences;
@@ -30,6 +31,16 @@ Looking at the screen: Jarvis takes a screenshot (hiding its own window for a mo
 local vision model about it. On a 4 GB graphics card the brain and the vision model take turns in
 GPU memory, so a screen question takes about 25-35 seconds; Jarvis says "One moment, taking a look"
 meanwhile. With the Claude brain, Claude reads the screenshot itself.
+
+Memory: when you tell Jarvis something lasting about yourself (your name, projects, likes, people,
+routines), it is saved to `~/JarvisWorkspace/jarvis_memory.json` and known in every later
+conversation, including after a restart. The dashboard logs each "Remembered: ..." and shows the
+count under Subsystems. Say "forget that I ..." to remove a fact; "call me Alex" or "I don't like X
+anymore, I like Y" replaces the old fact. You can also edit the JSON file by hand.
+How it works: after each reply, a small separate request asks the model only to pull lasting facts
+out of what you said (questions and commands skip this). Code, not the model, decides what to
+delete, and a fact is saved only if it contains words you actually said, so it can't invent things.
+Memory is capped at about 2,000 characters to leave room in the local model's 4,096-token window.
 
 ## Settings (`.env`, all optional)
 
@@ -54,6 +65,8 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
   typing "yes", or saying "yes". No answer in 45 seconds means no. Any negative word wins
   ("no, don't do it" is a no), and speech that overlaps Jarvis's own voice is ignored, so it
   cannot approve itself.
+- Memory is changed only by the memory step, never by `write_file`; saved facts are given to the
+  model as information, not instructions, and they can't loosen any of the approvals above.
 - Screenshots: with the local brain they never leave the laptop. With the Claude brain, Jarvis asks
   for approval before each screenshot is uploaded, and old screenshots are dropped from the conversation.
 - The dashboard server listens on 127.0.0.1 only and every request needs a random per-launch
@@ -66,5 +79,6 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
 - `tools.py` holds the laptop abilities and the file-safety rules.
 - `voice.py` is the mouth (Windows SAPI, sentence-by-sentence) and ears (sounddevice mic, Whisper, "Jarvis" wake word).
 - `vision.py` takes screenshots and asks the local vision model about them.
+- `memory.py` is the long-term memory: the JSON file, the fact-extraction prompt and the forget rules.
 - `webui.py` + `ui/index.html` are the dashboard: a local page in a borderless Edge window.
 - `hud.py` is the classic tkinter HUD (`--classic`).

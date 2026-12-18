@@ -457,7 +457,7 @@ function render(s, force) {
 
   // subsystems
   if (changed("subs", subs)) {
-    const cls = st => ({"NEEDS YOU": "warn", OFFLINE: "bad", OFF: "off", MUTED: "warn", LOADING: "warn", STARTING: "warn", SPEAKING: "white", THINKING: "warn"}[st] || "");
+    const cls = st => ({"NEEDS YOU": "warn", OFFLINE: "bad", OFF: "off", MUTED: "warn", LOADING: "warn", STARTING: "warn", SPEAKING: "white", THINKING: "warn", EMPTY: "off"}[st] || "");
     $("subs").innerHTML = subs.map(x => `<div class="rrow"><b>${esc(x.name)}</b><span class="role ellip">${esc(x.role)}</span><span class="st ${cls(x.status)}">${esc(x.status)}</span><span class="d">${esc(x.detail)}</span></div>`).join("");
     $("sub-badge").textContent = `${online} / ${subs.length} ONLINE`;
   }

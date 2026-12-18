@@ -173,6 +173,11 @@ class WebHUD:
             out.append({"name": "VOICE", "role": f"SAPI \u00b7 {sp.voice_name or 'default'}",
                         "status": "SPEAKING" if sp.speaking.is_set() else ("READY" if sp.ok else "OFFLINE"),
                         "detail": "tts"})
+        from tools import MEMORY
+
+        n = len(MEMORY)
+        out.append({"name": "MEMORY", "role": f"{n} fact{'s' if n != 1 else ''} about you" if n else "Nothing saved yet",
+                    "status": "SAVED" if n else "EMPTY", "detail": "json"})
         out.append({"name": "SAFETY", "role": "Asks before shell",
                     "status": "NEEDS YOU" if self.pending else "ARMED", "detail": "gate"})
         out.append({"name": "SANDBOX", "role": "Workspace only", "status": "LOCKED", "detail": "fs"})

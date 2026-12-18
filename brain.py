@@ -6,6 +6,7 @@ Two backends, one code path:
 - "claude": the real Claude API (JARVIS_BRAIN=claude + ANTHROPIC_API_KEY in .env).
 """
 import collections
+import json
 import os
 import threading
 import time
@@ -13,7 +14,8 @@ import time
 import anthropic
 import httpx
 
-from tools import TOOL_SCHEMAS, WORKSPACE, run_tool
+from memory import EXTRACT_SCHEMA, EXTRACT_SYSTEM, extraction_messages, worth_learning
+from tools import MEMORY, TOOL_SCHEMAS, WORKSPACE, run_tool
 
 SYSTEM = f"""You are J.A.R.V.I.S., a personal AI assistant running on the user's Windows laptop, in the style of Tony Stark's assistant: calm, dry-witted, British, supremely competent, addressing the user as "{os.environ.get('JARVIS_USER_TITLE', 'sir')}".
 
@@ -21,6 +23,7 @@ Your replies are SPOKEN ALOUD, so: keep them to one to three short sentences, pl
 Use your tools to act rather than describing what you could do. Only call a tool when the request needs it; for chat, just answer.
 Never guess live facts about this laptop (time, date, battery, CPU, memory, disk, files): call the tool and report what it returns.
 You can see the screen with look_at_screen. When the user asks about their screen or what is in front of them, that request is your permission: call it, then answer from what it returns.
+You have a long-term memory: facts the user tells you about themselves are saved automatically after each message and listed at the end of this prompt in every conversation. So you can say you will remember, and you can forget something when asked. If something about the user is not in your memory, say you don't know it yet; never guess it (for example from a folder name).
 Files you create go in {WORKSPACE}.
 If a tool is declined or fails, say so briefly and offer an alternative. Never claim to have done something you did not do."""
 
@@ -40,7 +43,7 @@ def pick_backend():
 class Brain:
     """Keeps the conversation and runs the tool loop. `ask()` is blocking and thread-safe."""
 
-    def __init__(self, confirm, backend=None, on_tool=None, on_tool_start=None):
+    def __init__(self, confirm, backend=None, on_tool=None, on_tool_start=None, on_memory=None):
         self.backend = backend or pick_backend()
         self.local = self.backend == "ollama"
         self.confirm = self._timed_confirm
@@ -48,6 +51,8 @@ class Brain:
         self._waited = 0.0  # seconds spent waiting for the user's approval this turn
         self.on_tool = on_tool  # callback(name, args, result) for the HUD
         self.on_tool_start = on_tool_start  # callback(name, args) just before a tool actually runs
+        self.on_memory = on_memory  # callback(list of "Remembered: ..." / "Forgot: ...") for the HUD
+        self._learning = None  # background memory update from the previous message
         self.history = []
         self.lock = threading.Lock()
         if self.local:
@@ -116,6 +121,8 @@ class Brain:
     def ask(self, text, on_text=None):
         """Blocking; returns the reply text. If on_text is given, the reply is also streamed to it
         piece by piece as it is generated (errors too), so speech can start before it is finished."""
+        if self._learning:
+            self._learning.join(timeout=60)  # so the memory is up to date for this request
         with self.lock:
             start = len(self.history)
             self.history.append({"role": "user", "content": text})
@@ -142,11 +149,15 @@ class Brain:
                 del self.history[start:]
                 if on_text:
                     on_text("\n" + LOOP_MSG + "\n")
+            elif worth_learning(text):
+                self._learning = threading.Thread(target=self._learn, args=(text,), daemon=True)
+                self._learning.start()
             self._trim()
             return reply
 
     def _create(self, on_text):
-        kw = dict(model=self.model, max_tokens=1024, system=SYSTEM, tools=TOOL_SCHEMAS, messages=self.history)
+        system = SYSTEM + MEMORY.prompt_block()  # re-read every request, so a new fact counts immediately
+        kw = dict(model=self.model, max_tokens=1024, system=system, tools=TOOL_SCHEMAS, messages=self.history)
         if self.local:
             kw["extra_body"] = {"temperature": 0.3}  # small local models stray (and skip tools) more when sampling hot
         if not on_text:
@@ -223,6 +234,30 @@ class Brain:
                     if part.get("type") == "tool_result" and isinstance(part.get("content"), list):
                         part["content"] = [c if c.get("type") != "image" else {"type": "text", "text": "[screenshot]"}
                                            for c in part["content"]]
+
+    def _learn(self, text):
+        """Focused memory step: a small JSON-only request about just this message (runs after the reply)."""
+        messages = extraction_messages(text)
+        try:
+            if self.local:  # Ollama's native API can force the output to match a JSON schema
+                r = httpx.post(f"{OLLAMA_URL}/api/chat", timeout=60, json={
+                    "model": self.model, "stream": False, "format": EXTRACT_SCHEMA, "keep_alive": "15m",
+                    "options": {"temperature": 0},
+                    "messages": [{"role": "system", "content": EXTRACT_SYSTEM}] + messages,
+                })
+                facts = json.loads(r.json()["message"]["content"]).get("facts", [])
+            else:
+                resp = self.client.messages.create(
+                    model=self.model, max_tokens=400, system=EXTRACT_SYSTEM + '\nReply with only {"facts": [...]}.',
+                    messages=messages,
+                )
+                raw = "".join(b.text for b in resp.content if b.type == "text")
+                facts = json.loads(raw[raw.find("{"): raw.rfind("}") + 1]).get("facts", [])
+        except Exception:
+            return  # memory is best-effort; never disturb the conversation
+        changes = MEMORY.apply(facts, text)
+        if changes and self.on_memory:
+            self.on_memory(changes)
 
     def _error_reply(self, e):
         if isinstance(e, anthropic.AuthenticationError):

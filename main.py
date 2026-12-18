@@ -85,7 +85,11 @@ def main():
             hud.log("SYSTEM", "Taking a screenshot to look at\u2026")
             speaker.say("One moment, taking a look.")
 
-    brain = Brain(confirmer.ask, on_tool=on_tool, on_tool_start=on_tool_start)
+    def on_memory(changes):
+        for change in changes:
+            hud.log("SYSTEM", change)
+
+    brain = Brain(confirmer.ask, on_tool=on_tool, on_tool_start=on_tool_start, on_memory=on_memory)
     speaker = Speaker()
     confirmer.speaker = speaker
 
