@@ -200,9 +200,11 @@ class WebHUD:
             ls = li.status
             st = ("MUTED" if not self.mic_on else "LISTENING" if ls == "ready" else
                   "LOADING" if "loading" in ls or ls == "starting" else "OFFLINE")
-            out.append({"name": "EARS", "role": "Whisper, offline", "status": st, "detail": "mic"})
-            out.append({"name": "WAKE", "role": "Say \u201cJarvis\u201d", "status": "ARMED" if st == "LISTENING" else "OFF",
-                        "detail": "word"})
+            mic = getattr(li, "mic_name", "") or "Whisper, offline"
+            out.append({"name": "EARS", "role": mic, "status": st, "detail": "mic", "title": mic})
+            model = getattr(li, "wake", None) is not None
+            out.append({"name": "WAKE", "role": "Say \u201cHey Jarvis\u201d" if model else "Say \u201cJarvis\u201d",
+                        "status": "ARMED" if st == "LISTENING" else "OFF", "detail": "model" if model else "word"})
         else:
             out.append({"name": "EARS", "role": "Voice input", "status": "OFF" if not self.voice_enabled else "OFFLINE",
                         "detail": "typing"})

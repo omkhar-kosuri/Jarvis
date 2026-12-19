@@ -201,6 +201,7 @@ def main():
                 speaker, handle, on_state, lambda: confirmer.since if confirmer.pending else None, voice_answer
             )
             listener.start()
+            hud.log("SYSTEM", listener.mic_note or f"Listening on: {listener.mic_name}")
         except Exception as e:
             hud.log("SYSTEM", f"Voice input unavailable ({e}). Typing still works.")
 

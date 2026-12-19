@@ -43,6 +43,19 @@ Try: "open chrome", "set volume to 40", "write a python script that renames file
 "what's on my screen?", "read the error on my screen",
 "my name is Sam and I'm learning Rust" (remembered for next time).
 
+Say **"Hey Jarvis"** and the command in one breath ("Hey Jarvis, open Brave"), or say "Hey Jarvis",
+wait for "Yes, sir?", then give the command. Speech without the name is ignored.
+
+The name is spotted by a small wake-word model (openWakeWord's free "hey jarvis" model, see below),
+not by transcribing everything: Whisper kept writing a real voice's "Jarvis" as "John", "guys" or
+"genres", especially from a laptop mic across the room. The model picked out that same recording on
+both the laptop mic and earphones, scored ordinary speech near zero, and costs about 4% of one CPU
+core. Whisper then transcribes only the command, so nothing said in the room is transcribed while
+Jarvis waits (if the model can't be downloaded, Jarvis falls back to transcribing everything and
+looking for the name). Known false alarms: "Hey John" sounds close enough to trigger it, and so, rarely, can a rustle
+near the mic; Jarvis then just says "Yes, sir?". If Jarvis doesn't react, check that the ring around the reactor moves when you talk (if
+not, the wrong mic is in use: see the EARS row) and pause any video playing nearby.
+
 Replies are streamed: Jarvis starts speaking as soon as the first sentence is ready (about 0.6 s
 on the local model) while the rest is still being written, and speaks at most three sentences;
 the full reply is in the dashboard.
@@ -78,6 +91,8 @@ Memory is capped at about 2,000 characters to leave room in the local model's 4,
 | `JARVIS_BRAIN` | `ollama` | `ollama` (free, local) or `claude` (paid Claude API, needs `ANTHROPIC_API_KEY`) |
 | `JARVIS_MODEL` | `qwen2.5:3b` / `claude-sonnet-5-5` | Model name. For Ollama, `ollama pull <name>` first |
 | `JARVIS_VISION_MODEL` | `qwen3-vl:2b-instruct` | Local model for screen questions (Ollama brain only). Use an *instruct* model: "thinking" ones can spend their whole answer reasoning |
+| `JARVIS_MIC` | follows Windows | Microphone to listen on, by part of its name, e.g. `Microphone Array` (the laptop's built-in mic) or `headset`. Unset, Jarvis follows the Windows default mic live: plug in earphones and it switches to them within a few seconds. The dashboard's EARS row shows the mic in use |
+| `JARVIS_WAKE_THRESHOLD` | `0.2` | How sure the wake-word model must be (0-1). Raise it (e.g. `0.5`) if Jarvis wakes when nobody called it; lower it if it misses you |
 | `JARVIS_WHISPER_MODEL` | `base.en` | Speech model: `tiny.en` is faster, `small.en` more accurate |
 | `JARVIS_USER_TITLE` | `sir` | How Jarvis addresses you |
 | `JARVIS_WORKSPACE` | `~/JarvisWorkspace` | The only folder Jarvis may write to |
@@ -101,6 +116,14 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
 - The dashboard server listens on 127.0.0.1 only and every request needs a random per-launch
   token, so other web pages cannot send commands or approvals.
 
+## Credits
+
+The wake word uses the pretrained "hey jarvis" model from
+[openWakeWord](https://github.com/dscripka/openWakeWord) by David Scripka. Jarvis runs the three model
+files itself on onnxruntime (no extra packages) and downloads them on first start into `models/`,
+which is not part of this repository. openWakeWord's code is Apache-2.0; its pretrained models are
+licensed CC BY-NC-SA 4.0, so they are free for non-commercial use like this one.
+
 ## Files
 
 - `main.py` wires everything; its `Confirmer` pauses the brain until you approve risky actions.
@@ -108,6 +131,7 @@ Both brains go through the same Anthropic Messages API code: Ollama serves that 
 - `tools.py` holds the laptop abilities and the file-safety rules.
 - `voice.py` is the mouth (Windows SAPI rendered to memory, played sentence by sentence) and ears
   (sounddevice mic, Whisper, "Jarvis" wake word), and measures both for the waveform.
+- `wakeword.py` spots "Hey Jarvis" in the mic audio with openWakeWord's ONNX models.
 - `vision.py` takes screenshots and asks the local vision model about them.
 - `memory.py` is the long-term memory: the JSON file, the fact-extraction prompt and the forget rules.
 - `webui.py` + `ui/index.html` are the dashboard: a local page in a borderless Edge window.
